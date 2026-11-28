@@ -1,0 +1,207 @@
+"""Fixed-rate baseline for the TSM online gesture demo (PyTorch only, no TVM/CUDA).
+
+Runs the model on every `--stride`-th frame (stride 2 = original demo) from a
+webcam or a video file, and logs per-frame results plus a run summary.
+
+Examples:
+    # live webcam, original demo settings, with a preview window
+    python baseline.py --source 0 --stride 2
+
+    # pre-recorded clip, sweep of fixed rates, no window
+    for s in 1 2 3 4; do python baseline.py --source clips/swipe.mp4 --stride $s; done
+
+Outputs go to project_extension/runs/<run-name>/:
+    frames.csv    one row per input frame
+    summary.json  counts, latency stats, CPU usage, settings
+"""
+import argparse
+import csv
+import json
+import os
+import time
+from datetime import datetime
+
+import cv2
+import numpy as np
+import psutil
+import torch
+
+from tsm_common import (CATEGORIES, HERE, OutputSmoother, init_shift_buffers,
+                        load_model, pick_device, preprocess)
+
+WINDOW_NAME = "TSM baseline"
+
+
+def parse_args():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--source", default="0", help="webcam index (e.g. 0) or path to a video file")
+    p.add_argument("--stride", type=int, default=2, help="run inference on every Nth frame (2 = original demo)")
+    p.add_argument("--device", default="cpu", choices=["cpu", "mps"], help="cpu (default, most stable timings) or mps (Apple GPU)")
+    p.add_argument("--threads", type=int, default=None, help="torch CPU threads; fix this for comparable runs")
+    p.add_argument("--fix-bgr", action="store_true", help="feed true RGB to the model (original demo feeds BGR)")
+    p.add_argument("--max-frames", type=int, default=None, help="stop after this many frames")
+    p.add_argument("--display", dest="display", action="store_true", default=None, help="show preview window")
+    p.add_argument("--no-display", dest="display", action="store_false", help="no preview window")
+    p.add_argument("--run-name", default=None, help="output folder name (default: auto)")
+    p.add_argument("--out-dir", default=os.path.join(HERE, "..", "runs"))
+    return p.parse_args()
+
+
+def open_source(source: str):
+    is_webcam = source.isdigit()
+    cap = cv2.VideoCapture(int(source) if is_webcam else source)
+    if not cap.isOpened():
+        raise SystemExit(f"Could not open source {source!r}" +
+                         (" (on macOS, grant camera access to your terminal/VS Code)" if is_webcam else ""))
+    if is_webcam:
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 320)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 240)
+    fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
+    return cap, is_webcam, fps
+
+
+def draw(frame, label, infer_fps, stride, mirror):
+    img = cv2.resize(frame, (640, 480))
+    if mirror:
+        img = img[:, ::-1].copy()
+    bar = np.full((48, 640, 3), 255, dtype=np.uint8)
+    cv2.putText(bar, f"Prediction: {label}", (8, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 2)
+    cv2.putText(bar, f"{infer_fps:5.1f} inf/s  stride {stride}", (420, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 2)
+    return np.concatenate((img, bar), axis=0)
+
+
+def pct(a, q):
+    return float(np.percentile(a, q)) if len(a) else None
+
+
+def main():
+    args = parse_args()
+    if args.threads:
+        torch.set_num_threads(args.threads)
+    device = pick_device(args.device)
+    cap, is_webcam, src_fps = open_source(args.source)
+    if not is_webcam:
+        args.source = os.path.abspath(args.source)  # so evaluate.py can find the clip's labels
+    display = is_webcam if args.display is None else args.display
+
+    src_tag = "webcam" if is_webcam else os.path.splitext(os.path.basename(args.source))[0]
+    run_name = args.run_name or f"{src_tag}_stride{args.stride}_{device.type}_{datetime.now():%Y%m%d-%H%M%S}"
+    out_dir = os.path.abspath(os.path.join(args.out_dir, run_name))
+    os.makedirs(out_dir, exist_ok=True)
+
+    net = load_model(device)
+    buffers = init_shift_buffers(device)
+    smoother = OutputSmoother()
+
+    # Warm up so the first real frame's latency isn't dominated by one-off setup.
+    with torch.no_grad():
+        dummy = init_shift_buffers(device)
+        for _ in range(5):
+            out = net(torch.zeros(1, 3, 224, 224, device=device), *dummy)
+            out[0].cpu()
+
+    if display:
+        cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
+
+    proc = psutil.Process()
+    proc.cpu_percent(None)  # prime the counter
+    cpu_t0 = sum(proc.cpu_times()[:2])
+    wall_t0 = time.perf_counter()
+
+    csv_f = open(os.path.join(out_dir, "frames.csv"), "w", newline="")
+    writer = csv.writer(csv_f)
+    writer.writerow(["frame_idx", "t_video_s", "t_wall_s", "ran_inference", "preprocess_ms",
+                     "inference_ms", "raw_pred", "smoothed_pred", "smoothed_label"])
+
+    pred = 2  # "No gesture" until the first inference
+    raw_pred = ""
+    pre_times, inf_times = [], []
+    cpu_samples = []
+    last_cpu_sample = wall_t0
+    infer_fps = 0.0
+    n_frames = 0
+
+    print(f"Running: source={args.source} stride={args.stride} device={device} -> {out_dir}")
+    try:
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            i = n_frames
+            n_frames += 1
+            t_wall = time.perf_counter() - wall_t0
+            t_video = i / src_fps if (src_fps and not is_webcam) else t_wall
+
+            ran = i % args.stride == 0
+            pre_ms = inf_ms = ""
+            if ran:
+                t1 = time.perf_counter()
+                x = preprocess(frame, device, fix_bgr=args.fix_bgr)
+                t2 = time.perf_counter()
+                with torch.no_grad():
+                    out = net(x, *buffers)
+                logits = out[0].cpu().numpy()  # .cpu() also synchronizes MPS
+                buffers = list(out[1:])
+                t3 = time.perf_counter()
+                raw_pred = int(np.argmax(logits, axis=1)[0])
+                pred = smoother.update(logits)
+                pre_ms, inf_ms = (t2 - t1) * 1e3, (t3 - t2) * 1e3
+                pre_times.append(pre_ms)
+                inf_times.append(inf_ms)
+                infer_fps = 1000.0 / (pre_ms + inf_ms)
+
+            writer.writerow([i, f"{t_video:.4f}", f"{t_wall:.4f}", int(ran),
+                             f"{pre_ms:.3f}" if ran else "", f"{inf_ms:.3f}" if ran else "",
+                             raw_pred, pred, CATEGORIES[pred]])
+
+            now = time.perf_counter()
+            if now - last_cpu_sample >= 0.5:
+                cpu_samples.append(proc.cpu_percent(None))
+                last_cpu_sample = now
+
+            if display:
+                cv2.imshow(WINDOW_NAME, draw(frame, CATEGORIES[pred], infer_fps, args.stride, is_webcam))
+                key = cv2.waitKey(1) & 0xFF
+                if key in (ord("q"), 27):
+                    break
+            if args.max_frames and n_frames >= args.max_frames:
+                break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        wall = time.perf_counter() - wall_t0
+        cpu = sum(proc.cpu_times()[:2]) - cpu_t0
+        csv_f.close()
+        cap.release()
+        if display:
+            cv2.destroyAllWindows()
+
+    n_inf = len(inf_times)
+    proc_ms = [p + q for p, q in zip(pre_times, inf_times)]
+    summary = {
+        "settings": {**vars(args), "device": str(device), "torch_threads": torch.get_num_threads(),
+                     "source_fps": src_fps, "torch_version": torch.__version__},
+        "frames": n_frames,
+        "inference_calls": n_inf,
+        "inference_fraction": n_inf / n_frames if n_frames else None,
+        "wall_time_s": wall,
+        "total_model_time_s": sum(proc_ms) / 1e3,
+        "preprocess_ms": {"mean": float(np.mean(pre_times)) if n_inf else None, "p50": pct(pre_times, 50), "p95": pct(pre_times, 95)},
+        "inference_ms": {"mean": float(np.mean(inf_times)) if n_inf else None, "p50": pct(inf_times, 50), "p95": pct(inf_times, 95)},
+        "process_cpu_time_s": cpu,
+        "avg_cpu_percent": 100.0 * cpu / wall if wall else None,  # 100% = one full core
+        "cpu_percent_samples": cpu_samples,
+        "peak_rss_mb": proc.memory_info().rss / 2**20,
+    }
+    with open(os.path.join(out_dir, "summary.json"), "w") as f:
+        json.dump(summary, f, indent=2)
+
+    print(f"\n{n_frames} frames, {n_inf} inference calls in {wall:.1f}s")
+    if n_inf:
+        print(f"inference: mean {summary['inference_ms']['mean']:.2f} ms, p95 {summary['inference_ms']['p95']:.2f} ms; "
+              f"preprocess: mean {summary['preprocess_ms']['mean']:.2f} ms")
+    print(f"avg CPU {summary['avg_cpu_percent']:.0f}% of one core; results in {out_dir}")
+
+
+if __name__ == "__main__":
+    main()
