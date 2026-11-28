@@ -10,6 +10,8 @@ pip install torch torchvision opencv-python pillow numpy psutil
 ```
 Pretrained Jester weights download automatically into `weights/` on first run.
 
+Recording test clips: see [RECORDING.md](RECORDING.md).
+
 ## Layout
 - `code/tsm_common.py` – model loading, preprocessing, output smoothing (shared by all methods)
 - `code/baseline.py` – Phase 1: fixed-rate baseline (`--stride N`)

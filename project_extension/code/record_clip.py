@@ -72,6 +72,10 @@ PRESETS = {
         "wait 3; Swiping Right@fast; wait 4; Drumming Fingers@fast; wait 4; Swiping Left@fast; wait 4; "
         "Thumb Up@fast; wait 4; Swiping Left@fast; wait 4; Zooming In With Full Hand@fast; wait 3",
     ),
+    "busy": (
+        "No gestures: 15 s of moving without gesturing (touch face, reach, shift in chair)",
+        "wait 3; fidget 15; wait 2",
+    ),
     "mixed_speeds": (
         "Different gestures at different speeds",
         "wait 3; Swiping Left@slow; wait 3; Swiping Right@fast; wait 4; Thumb Up@fast; wait 3; "
@@ -138,8 +142,6 @@ def parse_script(text):
         gesture = resolve_gesture(name)
         warn_if_masked(gesture)
         steps.append({"kind": "gesture", "label": gesture, "speed": speed})
-    if not any(s["kind"] == "gesture" for s in steps):
-        raise SystemExit("Script has no gesture steps.")
     return steps
 
 
@@ -221,7 +223,7 @@ def main():
     else:
         script_text = PRESETS[args.preset][1] if args.preset else args.script
         steps = parse_script(script_text)
-        gesture = "mixed"
+        gesture = "mixed" if any(s["kind"] == "gesture" for s in steps) else "No gesture"
         # "_b" takes share their original's pattern so evaluate.py groups them together.
         pattern = args.pattern or (args.preset.removesuffix("_b") if args.preset else "mixed")
         tag = args.preset or "script"
