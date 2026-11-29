@@ -160,11 +160,13 @@ def score_run(run_dir, tolerance):
 def pause_bucket(p):
     if p is None:
         return ""
-    if p < 1.5:
-        return "short(<1.5s)"
-    if p <= 5:
-        return "medium(1.5-5s)"
-    return "long(>5s)"
+    # Measured pauses: short_waits ~2 s, mixed_steady/fast_gestures ~5 s,
+    # mixed_wakeup ~11 s.
+    if p < 3.5:
+        return "short(<3.5s)"
+    if p <= 8:
+        return "normal(3.5-8s)"
+    return "long(>8s)"
 
 
 def aggregate_segments(segs):

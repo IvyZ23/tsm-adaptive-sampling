@@ -56,7 +56,7 @@ detected if the correct class appears between its start and its end plus
 | inf_ms, model_s, cpu% | mean inference time, total model time, avg CPU (100% = 1 core) |
 
 `evaluate.py` also breaks gestures down by speed, by the pause before the
-gesture (short <1.5 s, medium, long >5 s) and by gesture class, pooling
+gesture (short <3.5 s, normal 3.5–8 s, long >8 s) and by gesture class, pooling
 single-gesture and mixed clips (`results/by_segment.csv`).
 
 Runs are grouped by method (`fixed_strideN`, or `settings.method` for later
