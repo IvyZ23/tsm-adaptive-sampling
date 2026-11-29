@@ -1,0 +1,12 @@
+{
+  "video": "ivy_busy_20261129-115458.mp4",
+  "gesture": "No gesture",
+  "pattern": "busy",
+  "recorder": "ivy",
+  "fps": 29.893219573810086,
+  "num_frames": 600,
+  "duration_s": 20.07144123497722,
+  "segments": [],
+  "script": "wait 3; fidget 15; wait 2",
+  "recorded_at": "2026-11-29T11:55:21"
+}

@@ -61,23 +61,36 @@ The window tells you what to do, and each clip saves itself at the end:
 | Prompt | What to do |
 |---|---|
 | Green **HOLD STILL 3.2s** | Stay still until the countdown ends |
-| Amber **NEXT: Thumb Up (normal, ~1 s)** | Press **SPACE** as your hand starts rising, do the gesture, press **SPACE** again once your hand is back down |
+| Amber **NEXT: Thumb Up (normal, ~2 s)** | Press **SPACE** as your hand starts rising, do the gesture, press **SPACE** again once your hand is back down |
 | Red border | You're inside a marked gesture |
 | Amber **FIDGET (no gesture)** | (`busy` clip only) Move without making any gesture: touch your face, scratch your head, reach for a cup, shift in your chair. No SPACE presses. |
 
 **Be consistent with SPACE:** press it as your hand *starts rising* and again once it's *back down*. The timing is used to measure how quickly the model recognises each gesture.
 
+**Target timings** (so everyone's clips match):
+
+| | Target |
+|---|---|
+| Normal gesture, SPACE to SPACE | ~2 s |
+| Fast gesture, SPACE to SPACE | ~1 s |
+| Pause between gestures in `short_waits` | ~2 s |
+| Pause between gestures in `mixed_steady` / `fast_gestures` | ~5 s |
+
+You don't need to time the pauses yourself: the countdown is set so that, with the second or so it takes to react and start moving, you land on ~2 s and ~5 s. Just start the gesture as soon as the countdown disappears.
+
 Made a mistake? Press `X` to discard and run the same command again. `Q` stops early and saves.
 
 ## 5. Gestures
 
-| Gesture | Normal (~1 s) | Fast (under 0.5 s) |
+Times are from first SPACE to second SPACE, including raising and lowering your hand.
+
+| Gesture | Normal (~2 s) | Fast (~1 s) |
 |---|---|---|
-| **Swiping Left** | Raise an open hand on your right side, palm facing the camera, sweep it across to your left, lower it | Quick flick across |
-| **Swiping Right** | Same, starting on your left and sweeping right | Quick flick across |
-| **Thumb Up** | Raise a fist with thumb pointing up, knuckles facing the camera, hold 1 s, lower | Flash up and straight back down |
-| **Zooming In With Full Hand** | Hand in the middle of the frame, fingertips pinched together toward the camera, spread all fingers wide | One quick burst open |
-| **Drumming Fingers** | Palm down at chest height, tap fingers one after another as if on a table, for about 2 s | Quick flurry, about 1 s |
+| **Swiping Left** | Raise an open hand on your right side, palm facing the camera, sweep it across to your left at a relaxed pace, lower it | Raise, quick flick across, drop |
+| **Swiping Right** | Same, starting on your left and sweeping right | Raise, quick flick across, drop |
+| **Thumb Up** | Raise a fist with thumb pointing up, knuckles facing the camera, hold about 1 s, lower | Up and straight back down, no hold |
+| **Zooming In With Full Hand** | Hand in the middle of the frame, fingertips pinched together toward the camera, spread all fingers wide, lower | Raise, one quick burst open, drop |
+| **Drumming Fingers** | Palm down at chest height, tap fingers one after another as if on a table, for about 1 s, lower | One quick pass of the fingers, drop |
 
 ## 6. Check and share
 

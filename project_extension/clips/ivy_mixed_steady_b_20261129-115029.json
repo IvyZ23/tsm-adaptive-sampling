@@ -1,0 +1,67 @@
+{
+  "video": "ivy_mixed_steady_b_20261129-115029.mp4",
+  "gesture": "mixed",
+  "pattern": "mixed_steady",
+  "recorder": "ivy",
+  "fps": 29.942314266996554,
+  "num_frames": 1334,
+  "duration_s": 44.552334469028686,
+  "segments": [
+    {
+      "label": "Thumb Up",
+      "speed": "normal",
+      "start_frame": 119,
+      "end_frame": 170,
+      "start_s": 3.974308697012304,
+      "end_s": 5.6775838528747204,
+      "pause_before_s": 3.974308697012304
+    },
+    {
+      "label": "Drumming Fingers",
+      "speed": "normal",
+      "start_frame": 321,
+      "end_frame": 390,
+      "start_s": 10.720614216310501,
+      "end_s": 13.025045309536123,
+      "pause_before_s": 5.043030363435781
+    },
+    {
+      "label": "Swiping Right",
+      "speed": "normal",
+      "start_frame": 539,
+      "end_frame": 596,
+      "start_s": 18.001280568820437,
+      "end_s": 19.904941037137256,
+      "pause_before_s": 4.976235259284314
+    },
+    {
+      "label": "Zooming In With Full Hand",
+      "speed": "normal",
+      "start_frame": 745,
+      "end_frame": 807,
+      "start_s": 24.881176296421568,
+      "end_s": 26.951824525117054,
+      "pause_before_s": 4.976235259284314
+    },
+    {
+      "label": "Thumb Up",
+      "speed": "normal",
+      "start_frame": 952,
+      "end_frame": 1025,
+      "start_s": 31.794469576098432,
+      "end_s": 34.23249087762699,
+      "pause_before_s": 4.842645050981379
+    },
+    {
+      "label": "Swiping Left",
+      "speed": "normal",
+      "start_frame": 1187,
+      "end_frame": 1243,
+      "start_s": 39.64289431389584,
+      "end_s": 41.513157230136926,
+      "pause_before_s": 5.410403436268851
+    }
+  ],
+  "script": "wait 3; Thumb Up; wait 4; Drumming Fingers; wait 4; Swiping Right; wait 4; Zooming In With Full Hand; wait 4; Thumb Up; wait 4; Swiping Left; wait 3",
+  "recorded_at": "2026-11-29T11:51:16"
+}

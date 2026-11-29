@@ -37,7 +37,11 @@ from tsm_common import CATEGORIES, HERE, MASKED_CLASSES
 
 CLIPS_DIR = os.path.abspath(os.path.join(HERE, "..", "clips"))
 WINDOW_NAME = "Record clip"
-SPEED_HINT = {"slow": "slow, ~2 s", "normal": "normal, ~1 s", "fast": "FAST, <0.5 s"}
+# Target time from first SPACE (hand starts rising) to second SPACE (hand back
+# down). Based on measured recordings: normal ~2 s, fast ~1-1.5 s.
+SPEED_HINT = {"slow": "slow, ~3 s", "normal": "normal, ~2 s", "fast": "FAST, ~1 s"}
+# Note on waits: the measured pause between gestures is the countdown plus ~1 s
+# of reaction time, so "wait 1" gives ~2 s pauses and "wait 4" gives ~5 s.
 
 # Every preset starts with 3 s of stillness so all methods start from a quiet state.
 PRESETS = {
@@ -61,7 +65,7 @@ PRESETS = {
         "mixed_steady with the gestures in a different order",
         "wait 3; Thumb Up; wait 4; Drumming Fingers; wait 4; Swiping Right; wait 4; "
         "Zooming In With Full Hand; wait 4; Thumb Up; wait 4; Swiping Left; wait 3",
-    ),
+    ), 
     "short_waits_b": (
         "short_waits with the gestures in a different order",
         "wait 3; Zooming In With Full Hand; wait 1; Swiping Left; wait 1; Thumb Up; wait 1; "
