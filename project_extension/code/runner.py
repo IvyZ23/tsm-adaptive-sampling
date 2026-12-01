@@ -120,6 +120,7 @@ def run(args, make_policy, run_tag, window_name):
     last_cpu_sample = wall_t0
     infer_fps = 0.0
     n_frames = n_resets = 0
+    interrupted = False
 
     print(f"Running: source={args.source} method={policy.name} device={device} -> {out_dir}")
     try:
@@ -176,7 +177,7 @@ def run(args, make_policy, run_tag, window_name):
             if args.max_frames and n_frames >= args.max_frames:
                 break
     except KeyboardInterrupt:
-        pass
+        interrupted = True
     finally:
         wall = time.perf_counter() - wall_t0
         cpu = sum(proc.cpu_times()[:2]) - cpu_t0
@@ -185,6 +186,10 @@ def run(args, make_policy, run_tag, window_name):
         if display:
             cv2.destroyAllWindows()
 
+    if interrupted and not is_webcam:
+        # A partial run on a clip must not look finished (sweep/timing skip runs
+        # that have summary.json), so don't write one.
+        raise SystemExit(f"Interrupted after {n_frames} frames; no summary written for {out_dir}")
     n_inf = len(inf_times)
     model_s = (sum(pre_times) + sum(inf_times)) / 1e3
     policy_s = sum(policy_times) / 1e3

@@ -32,7 +32,9 @@ Accuracy is identical however the runs are scheduled, so --jobs 2 (two runs in
 parallel) is fine here. Don't use --jobs for timing measurements.
 """
 import argparse
+import contextlib
 import csv
+import io
 import glob
 import itertools
 import json
@@ -166,37 +168,54 @@ def f(v, nd=3):
     return "-" if v in ("", None) else f"{float(v):.{nd}f}"
 
 
-def rank(args):
-    with open(os.path.join(args.results, "summary.csv")) as fh:
-        rows = list(csv.DictReader(fh))
-    overall = [r for r in rows if r["pattern"] == "ALL"]
-    by_pattern = {(r["method"], r["pattern"]): r for r in rows if r["pattern"] != "ALL"}
-    ref = next((r for r in overall if r["method"] == args.reference), None)
+def detected(r):
+    return round(float(r["detection_rate"]) * int(r["segments"]))
 
-    def detected(r):
-        return round(float(r["detection_rate"]) * int(r["segments"]))
 
-    def passes(r):
-        if ref is None or r["latency_s_p50"] == "" or ref["latency_s_p50"] == "":
-            return None
-        return (detected(r) >= detected(ref) - args.max_missed and
-                float(r["latency_s_p50"]) <= float(ref["latency_s_p50"]) + args.max_extra_latency)
+def num(r, k, default=float("inf")):
+    return float(r[k]) if r[k] != "" else default
 
-    def num(r, k, default=float("inf")):
-        return float(r[k]) if r[k] != "" else default
 
+def judge(overall, reference, max_missed, max_extra_latency):
+    """Apply the pick rule to the pooled ('ALL') rows of summary.csv.
+
+    Returns (ref_row, verdicts, pick_row). verdicts[method] has detect_ok,
+    latency_ok (None without a reference), beaten_by (fixed strides that use no
+    more model calls and are at least as good on detection, median latency and
+    false positives; "" for fixed strides) and passes (all three). The pick is
+    the passing adaptive setting with the fewest model calls."""
+    ref = next((r for r in overall if r["method"] == reference), None)
     fixed = [r for r in overall if r["method"].startswith("fixed_stride")]
+    verdicts = {}
+    for r in overall:
+        v = {"detect_ok": None, "latency_ok": None, "beaten_by": ""}
+        if ref is not None and r["latency_s_p50"] != "" and ref["latency_s_p50"] != "":
+            v["detect_ok"] = detected(r) >= detected(ref) - max_missed
+            v["latency_ok"] = num(r, "latency_s_p50") <= num(ref, "latency_s_p50") + max_extra_latency
+        if r["method"].startswith("adaptive"):
+            v["beaten_by"] = ",".join(
+                "s" + b["method"].removeprefix("fixed_stride") for b in fixed
+                if num(b, "inference_fraction") <= num(r, "inference_fraction")
+                and detected(b) >= detected(r)
+                and num(b, "latency_s_p50") <= num(r, "latency_s_p50")
+                and num(b, "false_pos_per_min", 0) <= num(r, "false_pos_per_min", 0)) or "-"
+        v["passes"] = bool(v["detect_ok"] and v["latency_ok"] and v["beaten_by"] in ("", "-"))
+        verdicts[r["method"]] = v
+    winners = sorted((r for r in overall if r["method"].startswith("adaptive") and verdicts[r["method"]]["passes"]),
+                     key=lambda r: num(r, "inference_fraction"))
+    return ref, verdicts, (winners[0] if winners else None)
 
-    def beaten_by(r):
-        """Fixed strides that use no more model calls and are at least as good on
-        detection, median latency and false positives."""
-        if not r["method"].startswith("adaptive"):
-            return ""
-        return ",".join("s" + b["method"].removeprefix("fixed_stride") for b in fixed
-                        if num(b, "inference_fraction") <= num(r, "inference_fraction")
-                        and detected(b) >= detected(r)
-                        and num(b, "latency_s_p50") <= num(r, "latency_s_p50")
-                        and num(b, "false_pos_per_min", 0) <= num(r, "false_pos_per_min", 0)) or "-"
+
+def load_overall(results):
+    with open(os.path.join(results, "summary.csv")) as fh:
+        rows = list(csv.DictReader(fh))
+    return [r for r in rows if r["pattern"] == "ALL"], rows
+
+
+def rank(args):
+    overall, rows = load_overall(args.results)
+    by_pattern = {(r["method"], r["pattern"]): r for r in rows if r["pattern"] != "ALL"}
+    ref, verdicts, pick = judge(overall, args.reference, args.max_missed, args.max_extra_latency)
 
     overall.sort(key=lambda r: float(r["inference_fraction"]))
     patterns = sorted({p for _, p in by_pattern})
@@ -204,13 +223,14 @@ def rank(args):
            + ["beaten_by", "pick?"])
     table = [hdr]
     for r in overall:
-        ok = passes(r)
+        v = verdicts[r["method"]]
+        ok = None if v["detect_ok"] is None else (v["detect_ok"] and v["latency_ok"])
         table.append([r["method"], f(r["inference_fraction"]), f"{detected(r)}/{r['segments']}",
                       f(r["latency_s_p50"], 2), f(r["misclass_per_seg"], 2), f(r["false_pos_per_min"], 2),
                       f(r["bg_frame_acc"], 2)] +
                      [f"{detected(by_pattern[(r['method'], p)])}/{by_pattern[(r['method'], p)]['segments']}"
                       if (r["method"], p) in by_pattern else "-" for p in patterns] +
-                     [beaten_by(r), "" if ok is None else ("yes" if ok else "no")])
+                     [v["beaten_by"], "" if ok is None else ("yes" if ok else "no")])
     widths = [max(len(row[i]) for row in table) for i in range(len(hdr))]
     print("\nAll settings, fewest model calls first. Per-pattern columns = gestures detected;")
     print("beaten_by = fixed strides at least as good on detection, latency and false positives with no more calls.")
@@ -221,14 +241,12 @@ def rank(args):
     if ref is None:
         print(f"\n(no {args.reference} run for these clips, so no pick rule applied)")
         return
-    winners = [r for r in overall if passes(r) and r["method"].startswith("adaptive") and beaten_by(r) == "-"]
     print(f"\nReference {args.reference}: {detected(ref)}/{ref['segments']} detected, median latency "
           f"{f(ref['latency_s_p50'], 2)} s. Rule: miss at most {args.max_missed} more, "
           f"latency at most +{args.max_extra_latency} s.")
-    if winners:
-        w = winners[0]
-        print(f"PICK: {w['method']}  ({float(w['inference_fraction']):.0%} of frames, "
-              f"{detected(w)}/{w['segments']} detected, median latency {f(w['latency_s_p50'], 2)} s)")
+    if pick:
+        print(f"PICK: {pick['method']}  ({float(pick['inference_fraction']):.0%} of frames, "
+              f"{detected(pick)}/{pick['segments']} detected, median latency {f(pick['latency_s_p50'], 2)} s)")
     else:
         print("No adaptive setting meets the rule without being beaten by a fixed stride; "
               "widen the grid or relax the rule.")
@@ -269,7 +287,13 @@ def main():
         print(res.stdout, res.stderr)
         return
     print(f"\nScored {len(run_dirs)} runs -> {args.results} (per_run.csv, summary.csv, by_segment.csv)")
-    rank(args)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rank(args)
+    print(buf.getvalue(), end="")
+    with open(os.path.join(args.results, "ranking.txt"), "w") as fh:
+        fh.write(buf.getvalue())
+    print(f"\n(ranking saved to {os.path.join(args.results, 'ranking.txt')})")
 
 
 if __name__ == "__main__":

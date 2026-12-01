@@ -6,7 +6,7 @@ runs with plain PyTorch on a laptop CPU (or Apple `mps`); no TVM/CUDA needed.
 ## Setup
 ```bash
 conda create -n tsm python=3.11 -y && conda activate tsm
-pip install torch torchvision opencv-python pillow numpy psutil
+pip install torch torchvision opencv-python pillow numpy psutil matplotlib
 ```
 Pretrained Jester weights download automatically into `weights/` on first run.
 
@@ -19,6 +19,8 @@ Recording test clips: see [RECORDING.md](RECORDING.md).
 - `code/adaptive.py` – Phase 2: motion-aware sampling (threshold, active/idle stride, hold)
 - `code/motion_stats.py` – motion scores of the clips, for choosing thresholds
 - `code/sweep.py` – run a grid of settings over a set of clips, score and rank them
+- `code/timing.py` – Stage 3: strides vs final adaptive settings, alternated, repeated, medians
+- `code/plot.py` – figures for the report (`figures/`)
 - `code/record_clip.py` – record a labelled webcam clip into `clips/`
 - `code/evaluate.py` – score runs against clip labels, write `results/`
 - `code/run_baselines.sh` – run every clip at strides 1–4, then evaluate
@@ -91,3 +93,19 @@ python sweep.py --recorder ivy --thresholds 1.5 --idle-strides 6 --holds 1 \
 ```
 `sweep.py` skips finished runs, so Ctrl+C and rerunning the same command
 continues where it stopped.
+
+## Stage 3: timing and figures
+```bash
+cd code
+# final settings from the sweep; Ivy's clips, strides 1 and 2, 3 repeats, alternated (~35 min, laptop idle)
+python timing.py --adaptive adaptive_t1.5_a1_i6_h1 adaptive_t2_a2_i8_h1
+python timing.py --adaptive ... --dry-run          # show the run order first
+
+python plot.py tradeoff ../results_sweep --highlight adaptive_t1.5_a1_i6_h1
+python plot.py patterns ../results_report --methods fixed_stride1 fixed_stride2 adaptive_t1.5_a1_i6_h1
+python plot.py timeline ../runs_report/<an adaptive run> --start 0 --end 40
+python plot.py timing ../results_timing
+```
+Timing numbers are only comparable within one laptop; report savings relative
+to `fixed_stride2` (the original demo). Accuracy from `results_timing/accuracy/`
+is identical to the report-set run (the script checks repeats match).
