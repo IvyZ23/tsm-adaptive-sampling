@@ -47,7 +47,7 @@ Use the same `--threads` and `--device` for every run you want to compare.
 ```bash
 cd code
 ./run_adaptive.sh          # cpu, 4 threads, then rescore fixed strides and adaptive together
-python adaptive.py --source 0    # live window; the bar shows the current stride
+python adaptive.py --source 0    # live window: label, motion, threshold, stride, grayscale inset
 ```
 Fast stride is 2 while the motion score stays at or above 0.004, and for 0.8 s after it drops. Otherwise the stride is 8. `total_model_time_s` includes the motion check.
 
