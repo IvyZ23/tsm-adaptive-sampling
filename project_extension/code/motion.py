@@ -21,13 +21,16 @@ class FrameDiffMotion:
         self.width = width
         self.height = height
         self._prev = None
+        self.gray = None
 
     def reset(self):
         self._prev = None
+        self.gray = None
 
     def score(self, frame_bgr: np.ndarray) -> float:
         small = cv2.resize(frame_bgr, (self.width, self.height), interpolation=cv2.INTER_AREA)
         gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+        self.gray = gray
         if self._prev is None:
             self._prev = gray
             return 0.0

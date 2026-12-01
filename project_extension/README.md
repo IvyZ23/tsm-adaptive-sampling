@@ -15,6 +15,9 @@ Recording test clips: see [RECORDING.md](RECORDING.md).
 ## Layout
 - `code/tsm_common.py` – model loading, preprocessing, output smoothing (shared by all methods)
 - `code/baseline.py` – Phase 1: fixed-rate baseline (`--stride N`)
+- `code/motion.py` – downsampled grayscale frame difference
+- `code/adaptive.py` – TSM stride follows that motion score (`settings.method=adaptive`)
+- `code/run_adaptive.sh` – adaptive on every clip, then `evaluate.py` over all runs
 - `code/record_clip.py` – record a labelled webcam clip into `clips/`
 - `code/evaluate.py` – score runs against clip labels, write `results/`
 - `code/run_baselines.sh` – run every clip at strides 1–4, then evaluate
@@ -39,6 +42,14 @@ python record_clip.py --preset mixed_speeds                      # on-screen pro
 ./run_baselines.sh mps 4 1 2       # or: device, threads, strides
 ```
 Use the same `--threads` and `--device` for every run you want to compare.
+
+## Phase 2: adaptive sampling
+```bash
+cd code
+./run_adaptive.sh          # cpu, 4 threads, then rescore fixed strides and adaptive together
+python adaptive.py --source 0    # live window; the bar shows the current stride
+```
+Fast stride is 2 while the motion score stays at or above 0.004, and for 0.8 s after it drops. Otherwise the stride is 8. `total_model_time_s` includes the motion check.
 
 ### Metrics (`evaluate.py`)
 Scored on the smoothed prediction the demo displays. A gesture counts as
