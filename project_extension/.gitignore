@@ -2,3 +2,7 @@ weights/
 runs/
 __pycache__/
 runs_*/
+results/
+results_*/
+*.zip
+__MACOSX/
