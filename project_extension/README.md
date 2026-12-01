@@ -14,13 +14,18 @@ Recording test clips: see [RECORDING.md](RECORDING.md).
 
 ## Layout
 - `code/tsm_common.py` – model loading, preprocessing, output smoothing (shared by all methods)
+- `code/runner.py` – frame loop shared by baseline and adaptive (logging, timing)
 - `code/baseline.py` – Phase 1: fixed-rate baseline (`--stride N`)
+- `code/adaptive.py` – Phase 2: motion-aware sampling (threshold, active/idle stride, hold)
+- `code/motion_stats.py` – motion scores of the clips, for choosing thresholds
+- `code/sweep.py` – run a grid of settings over a set of clips, score and rank them
 - `code/record_clip.py` – record a labelled webcam clip into `clips/`
 - `code/evaluate.py` – score runs against clip labels, write `results/`
 - `code/run_baselines.sh` – run every clip at strides 1–4, then evaluate
 - `clips/` – recorded clips (`.mp4`) and their labels (`.json`)
 - `results/` – `per_run.csv` and `summary.csv` from `evaluate.py`
 - `runs/<run-name>/` – per-run `frames.csv` + `summary.json` (git-ignored)
+- `runs_sweep/`, `results_sweep/` – tuning runs and their scores
 - `weights/` – downloaded checkpoint (git-ignored)
 
 ## Phase 1: baseline
@@ -54,6 +59,7 @@ detected if the correct class appears between its start and its end plus
 | fp/min | gesture predictions starting during background, per minute |
 | inf_frac | inference calls / frames |
 | inf_ms, model_s, cpu% | mean inference time, total model time, avg CPU (100% = 1 core) |
+| compute_s | model time + motion-check time (adaptive overhead included) |
 
 `evaluate.py` also breaks gestures down by speed, by the pause before the
 gesture (short <3.5 s, normal 3.5–8 s, long >8 s) and by gesture class, pooling
@@ -61,3 +67,27 @@ single-gesture and mixed clips (`results/by_segment.csv`).
 
 Runs are grouped by method (`fixed_strideN`, or `settings.method` for later
 adaptive runs), device and the clip's `--pattern` tag.
+
+## Phase 2: adaptive sampling
+
+Each frame gets a motion score (mean absolute difference of 64x64 grayscale
+centre crops of consecutive frames, 0–255). Motion at or above `--threshold`
+makes the sampler ACTIVE for `--hold` seconds, running the model every
+`--active-stride` frames; otherwise it is IDLE and runs every `--idle-stride`
+frames. Same model and weights, no retraining. Decisions use frame counts, so
+results on a clip are identical on every computer.
+
+Tuning set: Jenna's and Jing's clips. Report set: Ivy's clips (including
+`busy`), used only once the settings are frozen.
+
+```bash
+cd code
+python adaptive.py --source 0                  # live demo with motion / ACTIVE overlay
+python motion_stats.py                         # motion levels of the tuning clips
+python sweep.py --jobs 2                       # 24-setting grid on the tuning set, ranked
+python sweep.py --thresholds 1.5 --idle-strides 6 --holds 1 --burst     # try an extra
+python sweep.py --recorder ivy --thresholds 1.5 --idle-strides 6 --holds 1 \
+    --out-dir ../runs_report --results ../results_report               # frozen setting, report set
+```
+`sweep.py` skips finished runs, so Ctrl+C and rerunning the same command
+continues where it stopped.
