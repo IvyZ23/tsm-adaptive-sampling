@@ -23,3 +23,4 @@ docs/*
 pretrained/
 project_extension/weights/
 project_extension/runs/
+project_extension/results/
