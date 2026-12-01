@@ -28,6 +28,7 @@ Writes to results/:
 Examples:
     python evaluate.py                       # every run in project_extension/runs
     python evaluate.py ../runs/*stride2*     # selected runs
+    python evaluate.py --recorder jenna      # only Jenna's clips
 """
 import argparse
 import csv
@@ -43,6 +44,7 @@ from tsm_common import CATEGORIES, HERE
 NO_GESTURE = CATEGORIES.index("No gesture")
 RUNS_DIR = os.path.abspath(os.path.join(HERE, "..", "runs"))
 RESULTS_DIR = os.path.abspath(os.path.join(HERE, "..", "results"))
+CLIPS_DIR = os.path.abspath(os.path.join(HERE, "..", "clips"))
 
 
 def parse_args():
@@ -50,6 +52,7 @@ def parse_args():
     p.add_argument("runs", nargs="*", help="run folders (default: all in project_extension/runs)")
     p.add_argument("--tolerance", type=float, default=1.0,
                    help="seconds after a segment ends that a correct prediction still counts (smoothing lags)")
+    p.add_argument("--recorder", nargs="+", help="only score clips by these recorders, e.g. --recorder ivy jing")
     p.add_argument("--out-dir", default=RESULTS_DIR)
     return p.parse_args()
 
@@ -63,7 +66,11 @@ def load_frames(run_dir):
 
 
 def find_labels(source):
+    """Label file next to the clip; if the run came from another computer (its
+    path doesn't exist here), look for the same clip name in our clips/."""
     path = os.path.splitext(source)[0] + ".json"
+    if not os.path.exists(path):
+        path = os.path.join(CLIPS_DIR, os.path.splitext(os.path.basename(source))[0] + ".json")
     if not os.path.exists(path):
         return None
     with open(path) as f:
@@ -152,6 +159,8 @@ def score_run(run_dir, tolerance):
         "inference_fraction": summary["inference_fraction"],
         "inference_ms_mean": summary["inference_ms"]["mean"],
         "model_time_s": summary["total_model_time_s"],
+        # model + motion check (adaptive); same as model_time_s for fixed strides
+        "compute_time_s": summary.get("total_compute_time_s", summary["total_model_time_s"]),
         "avg_cpu_percent": summary["avg_cpu_percent"],
     }
     return row, seg_rows
@@ -218,6 +227,7 @@ def aggregate(rows, latencies):
         "inference_ms_mean": (sum(r["inference_ms_mean"] * r["inference_calls"] for r in rows if r["inference_calls"])
                               / calls) if calls else None,
         "model_time_s": sum(r["model_time_s"] for r in rows),
+        "compute_time_s": sum(r["compute_time_s"] for r in rows),
         "avg_cpu_percent": float(np.mean([r["avg_cpu_percent"] for r in rows])),
     }
 
@@ -249,6 +259,8 @@ def main():
     per_run, all_segs, lat_by_run = [], [], {}
     for d in run_dirs:
         row, segs = score_run(d, args.tolerance)
+        if row and args.recorder and row["recorder"] not in args.recorder:
+            continue
         if row:
             per_run.append(row)
             all_segs.extend(segs)
@@ -285,7 +297,7 @@ def main():
     cols = [("method", "method"), ("device", "dev"), ("pattern", "pattern"), ("runs", "runs"),
             ("detection_rate", "detect"), ("latency_s_mean", "lat_s"), ("seg_frame_acc", "seg_acc"),
             ("misclass_per_seg", "mis/seg"), ("false_pos_per_min", "fp/min"), ("inference_fraction", "inf_frac"),
-            ("inference_ms_mean", "inf_ms"), ("model_time_s", "model_s"), ("avg_cpu_percent", "cpu%")]
+            ("inference_ms_mean", "inf_ms"), ("model_time_s", "model_s"), ("compute_time_s", "compute_s"), ("avg_cpu_percent", "cpu%")]
     print("By clip pattern")
     print_table(summary, cols)
     if by_segment:
