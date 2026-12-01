@@ -15,3 +15,11 @@ env/
 
 # project related docs
 docs/*
+
+# Local weights and run to ignore if u rlly want to run the baseline
+*.pth
+*.pth.tar
+*.ckpt
+pretrained/
+project_extension/weights/
+project_extension/runs/
