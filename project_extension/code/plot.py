@@ -11,6 +11,10 @@
         One clip over time: motion score vs threshold, marked gestures, frames
         where the model ran, and what the demo displayed.
 
+    python plot.py timing-combined ../results_timing
+        Same, from combine_timing.py: mean over laptops relative to stride 2, split
+        into model and motion-check time, one dot per laptop.
+
     python plot.py pick ../results_sweep [--reference fixed_stride2]
         How the setting was chosen: the pick rule drawn on detection and latency,
         every adaptive setting marked pass/fail, the pick circled.
@@ -100,11 +104,19 @@ def tradeoff(args):
         hl = [r for r in adapt if r["method"] in args.highlight]
         rest = [r for r in adapt if r["method"] not in args.highlight]
         ax.scatter([num(r["inference_fraction"]) for r in rest], [num(r[key]) for r in rest], s=20, marker=ADAPT_MARKER,
-                   color=ADAPT, alpha=0.4, edgecolors="none", label="Adaptive setting", zorder=2)
+                   color=ADAPT, alpha=0.4, edgecolors="none", label="Adaptive setting" if rest else None, zorder=2)
         ax.scatter([num(r["inference_fraction"]) for r in hl], [num(r[key]) for r in hl], s=75, color=ADAPT,
                    marker=ADAPT_MARKER,
                    edgecolors=SURFACE, linewidths=1.5, label="Chosen setting" if hl else None, zorder=4)
-        for r in hl:
+        # label chosen points, skipping any label that would land on top of another
+        allv = [num(r[key]) for r in rows]
+        yspan = (max(allv) - min(allv)) or 1.0
+        placed = []
+        for r in sorted(hl, key=lambda r: num(r["inference_fraction"])):
+            px, py = num(r["inference_fraction"]), (num(r[key]) - min(allv)) / yspan
+            if any(abs(px - qx) < 0.15 and abs(py - qy) < 0.08 for qx, qy in placed):
+                continue
+            placed.append((px, py))
             ax.annotate(pretty(r["method"]), (num(r["inference_fraction"]), num(r[key])), textcoords="offset points",
                         xytext=(6, -10), fontsize=7, color=INK)
         ax.set_title(title, loc="left")
@@ -112,10 +124,11 @@ def tradeoff(args):
         ax.set_xlim(0, 1.05)
         ax.xaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
         if fmt:
-            ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0))
+            span = np.ptp([num(r[key]) for r in rows])
+            ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0 if span > 0.05 else 1))
     handles, names = axes[0].get_legend_handles_labels()
     fig.legend(handles, names, loc="lower center", ncol=3, bbox_to_anchor=(0.5, -0.04))
-    fig.suptitle(f"Accuracy vs. compute ({args.pattern if args.pattern != 'ALL' else 'all clips'})",
+    fig.suptitle(args.title or f"Accuracy vs. compute ({args.pattern if args.pattern != 'ALL' else 'all clips'})",
                  x=0.01, ha="left", fontsize=12, color=INK)
     fig.tight_layout(rect=(0, 0.05, 1, 1))
     save(fig, args.out or f"tradeoff_{os.path.basename(os.path.normpath(args.results))}.png")
@@ -326,6 +339,48 @@ def pick(args):
     save(fig, args.out or f"pick_{os.path.basename(os.path.normpath(args.results))}.png")
 
 
+def timing_combined(args):
+    """Compute relative to the reference, averaged over laptops (combine_timing.py output).
+    Each bar is split into model time and motion-check time; dots are the individual laptops."""
+    rows = read_csv(args.results if args.results.endswith(".csv")
+                    else os.path.join(args.results, "timing_combined.csv"))
+    laptops = [k.removeprefix("vs_ref_") for k in rows[0] if k.startswith("vs_ref_")
+               and k not in ("vs_ref_mean", "vs_ref_min", "vs_ref_max")]
+    rows.sort(key=lambda r: num(r["vs_ref_mean"]))
+    y = np.arange(len(rows))
+    mean = np.array([num(r["vs_ref_mean"]) for r in rows])
+    motion = mean * np.array([num(r["motion_share_mean"]) for r in rows])
+    model = mean - motion
+    is_adapt = [r["method"].startswith("adaptive") for r in rows]
+    colors = [ADAPT if a else FIXED for a in is_adapt]
+    fig, ax = plt.subplots(figsize=(9, 0.9 + 0.55 * len(rows)))
+    ax.barh(y, model, color=colors, height=0.6, zorder=3, edgecolor=SURFACE, linewidth=0,
+            hatch=["///" if a else None for a in is_adapt])
+    ax.barh(y, motion, left=model, color=AXIS, height=0.6, zorder=3, edgecolor=SURFACE, linewidth=0,
+            label="Motion check")
+    markers = ["o", "s", "D", "v", "P"]
+    for k, name in enumerate(laptops):
+        ax.scatter([num(r[f"vs_ref_{name}"]) for r in rows], y, s=14, color=INK, marker=markers[k % 5],
+                   zorder=5, label=f"{name.capitalize()}'s laptop")
+    hi = max(num(r["vs_ref_max"]) for r in rows)
+    for k, r in enumerate(rows):
+        save_pct = num(r["saving_vs_ref_mean"])
+        txt = f"{mean[k]:.2f}x" + ("" if abs(save_pct) < 0.005 else f"  ({-save_pct:+.0%})")
+        ax.text(max(mean[k], num(r["vs_ref_max"])) + hi * 0.02, k, txt, va="center", fontsize=8, color=INK2)
+    ax.axvline(1.0, color=INK2, lw=0.8, ls="--", zorder=2)
+    ax.set_yticks(y, [pretty(r["method"]) for r in rows])
+    ax.invert_yaxis()
+    ax.grid(axis="y", visible=False)
+    ax.set_xlim(0, hi * 1.25)
+    ref = pretty(args.reference)
+    ax.set_xlabel(f"Compute relative to {ref} on the same laptop (1.0 = same; mean of {len(laptops)} laptops)")
+    ax.set_title("Compute cost  ·  red = fixed stride, green (hatched) = adaptive, grey = motion check",
+                 loc="left")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=len(laptops) + 1, fontsize=7.5)
+    fig.tight_layout()
+    save(fig, args.out or "timing_combined.png")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -333,6 +388,7 @@ def main():
     a.add_argument("results")
     a.add_argument("--highlight", nargs="*", default=[])
     a.add_argument("--pattern", default="ALL", help="clip pattern to plot (default: all clips pooled)")
+    a.add_argument("--title", help="figure title, e.g. 'Report set (Ivy's clips)'")
     b = sub.add_parser("patterns")
     b.add_argument("results")
     b.add_argument("--methods", nargs="+")
@@ -347,10 +403,15 @@ def main():
     e.add_argument("--reference", default="fixed_stride2")
     e.add_argument("--max-missed", type=int, default=1)
     e.add_argument("--max-extra-latency", type=float, default=0.2)
-    for s in (a, b, c, d, e):
+    g = sub.add_parser("timing-combined")
+    g.add_argument("results", nargs="?", default=os.path.join(HERE, "..", "results_timing"),
+                   help="timing_combined.csv or the folder holding it")
+    g.add_argument("--reference", default="fixed_stride2")
+    for s in (a, b, c, d, e, g):
         s.add_argument("--out", help="output file name inside figures/")
     args = p.parse_args()
-    {"tradeoff": tradeoff, "patterns": patterns, "timeline": timeline, "timing": timing, "pick": pick}[args.cmd](args)
+    {"tradeoff": tradeoff, "patterns": patterns, "timeline": timeline, "timing": timing, "pick": pick,
+     "timing-combined": timing_combined}[args.cmd](args)
 
 
 if __name__ == "__main__":
