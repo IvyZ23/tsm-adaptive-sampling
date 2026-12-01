@@ -66,12 +66,33 @@ def open_source(source: str):
     return cap, is_webcam, fps
 
 
-def draw(frame, label, stride, motion):
+def _put(img, text, x, y, scale=0.7, color=(255, 255, 255)):
+    cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), 4)
+    cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, color, 2)
+
+
+def draw(frame, gray, label, stride, motion, threshold, ran, inf_ms, fast_stride):
+    """Mirrored preview. The grayscale inset is the 64x48 image the detector subtracts."""
     img = cv2.resize(frame, (640, 480))
     img = img[:, ::-1].copy()
-    bar = np.full((48, 640, 3), 255, dtype=np.uint8)
-    cv2.putText(bar, f"Prediction: {label}", (8, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 2)
-    cv2.putText(bar, f"stride {stride}  motion {motion:.3f}", (300, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 2)
+    moving = motion >= threshold
+    border = (0, 180, 0) if moving else (0, 0, 220)
+    cv2.rectangle(img, (0, 0), (639, 479), border, 8)
+    if gray is not None:
+        thumb = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+        thumb = cv2.resize(thumb, (192, 144), interpolation=cv2.INTER_NEAREST)
+        thumb = thumb[:, ::-1].copy()
+        img[16:160, 432:624] = thumb
+        cv2.rectangle(img, (432, 16), (624, 160), (255, 255, 255), 1)
+        _put(img, "detector", 440, 154, 0.45)
+    _put(img, label, 16, 44, 0.9)
+    _put(img, "MOTION" if moving else "STILL", 16, 84, 0.8, (180, 255, 180) if moving else (180, 180, 255))
+
+    bar = np.full((64, 640, 3), 32, dtype=np.uint8)
+    rate = "fast" if stride <= fast_stride else "idle"
+    inf = f"{inf_ms:.0f} ms" if inf_ms != "" else "skipped"
+    _put(bar, f"score {motion:.4f}   threshold {threshold:.4f}", 12, 26, 0.55)
+    _put(bar, f"stride {stride} ({rate})   this frame: {inf}", 12, 52, 0.55)
     return np.concatenate((img, bar), axis=0)
 
 
@@ -124,6 +145,7 @@ def main():
 
     pred = 2
     raw_pred = ""
+    last_inf_ms = ""
     pre_times, inf_times, motion_times = [], [], []
     cpu_samples = []
     last_cpu_sample = wall_t0
@@ -171,6 +193,7 @@ def main():
                 pre_ms, inf_ms = (t2 - t1) * 1e3, (t3 - t2) * 1e3
                 pre_times.append(pre_ms)
                 inf_times.append(inf_ms)
+                last_inf_ms = inf_ms
                 last_infer = i
 
             writer.writerow([i, f"{t_video:.4f}", f"{t_wall:.4f}", int(ran),
@@ -183,7 +206,9 @@ def main():
                 last_cpu_sample = now
 
             if display:
-                cv2.imshow(WINDOW_NAME, draw(frame, CATEGORIES[pred], stride, motion))
+                shown = last_inf_ms if ran else ""
+                cv2.imshow(WINDOW_NAME, draw(frame, motion_det.gray, CATEGORIES[pred], stride, motion,
+                                             args.motion_threshold, ran, shown, args.fast_stride))
                 key = cv2.waitKey(1) & 0xFF
                 if key in (ord("q"), 27):
                     break
