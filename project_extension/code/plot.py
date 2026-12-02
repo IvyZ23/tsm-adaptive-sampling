@@ -28,6 +28,7 @@ import argparse
 import csv
 import json
 import os
+import re
 
 import matplotlib
 
@@ -72,11 +73,43 @@ def num(v):
     return float(v) if v not in ("", None) else np.nan
 
 
-def pretty(method):
+ADAPT_RE = re.compile(r"^adaptive_t([\d.]+)_a(\d+)_i(\d+)_h([\d.]+)(_burst)?(?:_r([\d.]+))?$")
+
+
+def pretty(method, short=False):
+    """Readable method name. short=True gives a two-line label for crowded plots.
+    e.g. adaptive_t1.5_a2_i8_h1 -> 'adaptive: threshold 1.5, active stride 2, idle stride 8'"""
     if method.startswith("fixed_stride"):
         s = method.removeprefix("fixed_stride")
-        return f"stride {s}" + (" (original demo)" if s == "2" else "")
-    return method.removeprefix("adaptive_").replace("_", " ")
+        return f"stride {s}" + (" (original demo)" if s == "2" and not short else "")
+    m = ADAPT_RE.match(method)
+    if not m:
+        return method.removeprefix("adaptive_").replace("_", " ")
+    t, a, i, h, burst, r = m.groups()
+    idle = "never" if i == "0" else i
+    extra = ([] if float(h) == 1 else [f"hold {h} s"]) + (["burst"] if burst else []) + ([f"reset {r} s"] if r else [])
+    if short:
+        return f"threshold {t}\nactive {a}, idle {idle}" + (f", {', '.join(extra)}" if extra else "")
+    return f"adaptive: threshold {t}, active stride {a}, idle stride {idle}" + "".join(f", {e}" for e in extra)
+
+
+# What each recorded clip type contains (see record_clip.py PRESETS).
+CLIP_TYPES = {
+    "mixed_steady": "6 gestures, normal speed, 4 s pauses",
+    "short_waits": "6 gestures, 1 s pauses",
+    "fast_gestures": "6 fast gestures, 4 s pauses",
+    "busy": "15 s of movement, no gestures",
+}
+CLIP_SHORT = {"mixed_steady": "4 s pauses", "short_waits": "1 s pauses",
+              "fast_gestures": "fast gestures", "busy": "no gestures\n(busy)"}
+
+
+def clip_type(stem):
+    """'ivy_mixed_steady_b_20261129-115029' -> 'mixed_steady' (drops recorder, take and timestamp)."""
+    for key in CLIP_TYPES:
+        if f"_{key}_" in f"_{stem}_":
+            return key
+    return stem
 
 
 def save(fig, name):
@@ -95,30 +128,28 @@ def tradeoff(args):
               ("latency_s_p50", "Median latency (s)", None),
               ("false_pos_per_min", "False gestures per minute", None)]
     fig, axes = plt.subplots(1, 3, figsize=(12, 3.6), sharex=True)
+    hl = [r for m in args.highlight for r in adapt if r["method"] == m]  # keep the order given
+    rest = [r for r in adapt if r["method"] not in args.highlight]
+    hl_markers = ["^", "D", "s", "v"]
     for ax, (key, title, fmt) in zip(axes, panels):
         x = [num(r["inference_fraction"]) for r in fixed]
         ax.plot(x, [num(r[key]) for r in fixed], color=FIXED, marker="o", markersize=5, label="Fixed stride", zorder=3)
+        # stride labels above the point; move to the right when the previous label is too close
+        prev_x = -1
         for r in fixed:
-            ax.annotate(f"s{r['method'].removeprefix('fixed_stride')}", (num(r["inference_fraction"]), num(r[key])),
-                        textcoords="offset points", xytext=(0, 7), ha="center", fontsize=7, color=INK2)
-        hl = [r for r in adapt if r["method"] in args.highlight]
-        rest = [r for r in adapt if r["method"] not in args.highlight]
+            px = num(r["inference_fraction"])
+            side = px - prev_x < 0.12
+            prev_x = px if not side else -1
+            ax.annotate(pretty(r["method"], short=True), (px, num(r[key])), textcoords="offset points",
+                        xytext=(7, -3) if side else (0, 7), ha="left" if side else "center",
+                        va="baseline", fontsize=7, color=INK2)
         ax.scatter([num(r["inference_fraction"]) for r in rest], [num(r[key]) for r in rest], s=20, marker=ADAPT_MARKER,
-                   color=ADAPT, alpha=0.4, edgecolors="none", label="Adaptive setting" if rest else None, zorder=2)
-        ax.scatter([num(r["inference_fraction"]) for r in hl], [num(r[key]) for r in hl], s=75, color=ADAPT,
-                   marker=ADAPT_MARKER,
-                   edgecolors=SURFACE, linewidths=1.5, label="Chosen setting" if hl else None, zorder=4)
-        # label chosen points, skipping any label that would land on top of another
-        allv = [num(r[key]) for r in rows]
-        yspan = (max(allv) - min(allv)) or 1.0
-        placed = []
-        for r in sorted(hl, key=lambda r: num(r["inference_fraction"])):
-            px, py = num(r["inference_fraction"]), (num(r[key]) - min(allv)) / yspan
-            if any(abs(px - qx) < 0.15 and abs(py - qy) < 0.08 for qx, qy in placed):
-                continue
-            placed.append((px, py))
-            ax.annotate(pretty(r["method"]), (num(r["inference_fraction"]), num(r[key])), textcoords="offset points",
-                        xytext=(6, -10), fontsize=7, color=INK)
+                   color=ADAPT, alpha=0.35, edgecolors="none", label="Other adaptive settings" if rest else None, zorder=2)
+        # chosen settings: one shade and marker each, named in the legend (no text on the plot)
+        for k, r in enumerate(hl):
+            ax.scatter([num(r["inference_fraction"])], [num(r[key])], s=70, color=ADAPT_SHADES[k % 4],
+                       marker=hl_markers[k % 4], edgecolors=SURFACE, linewidths=1.2, zorder=4 + k,
+                       label=pretty(r["method"]))
         ax.set_title(title, loc="left")
         ax.set_xlabel("Share of frames the model ran on")
         ax.set_xlim(0, 1.05)
@@ -127,10 +158,10 @@ def tradeoff(args):
             span = np.ptp([num(r[key]) for r in rows])
             ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0 if span > 0.05 else 1))
     handles, names = axes[0].get_legend_handles_labels()
-    fig.legend(handles, names, loc="lower center", ncol=3, bbox_to_anchor=(0.5, -0.04))
+    fig.legend(handles, names, loc="lower center", ncol=2, bbox_to_anchor=(0.5, -0.12))
     fig.suptitle(args.title or f"Accuracy vs. compute ({args.pattern if args.pattern != 'ALL' else 'all clips'})",
                  x=0.01, ha="left", fontsize=12, color=INK)
-    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    fig.tight_layout(rect=(0, 0.06, 1, 1))
     save(fig, args.out or f"tradeoff_{os.path.basename(os.path.normpath(args.results))}.png")
 
 
@@ -138,10 +169,10 @@ def patterns(args):
     rows = read_csv(os.path.join(args.results, "summary.csv"))
     pats = sorted({r["pattern"] for r in rows if r["pattern"] != "ALL"})
     methods = args.methods or sorted({r["method"] for r in rows})
-    if len(methods) > 4:
-        raise SystemExit("Pick at most 4 --methods so the bars stay readable.")
+    if len(methods) > 6:
+        raise SystemExit("Pick at most 6 --methods so the bars stay readable.")
     val = {(r["method"], r["pattern"]): num(r["inference_fraction"]) for r in rows}
-    fig, ax = plt.subplots(figsize=(1.6 + 1.5 * len(pats), 3.6))
+    fig, ax = plt.subplots(figsize=(1.6 + (2.0 if len(methods) <= 4 else 2.8) * len(pats), 3.6))
     w = 0.8 / len(methods)
     for k, m in enumerate(methods):
         xs = np.arange(len(pats)) + (k - (len(methods) - 1) / 2) * w
@@ -149,17 +180,20 @@ def patterns(args):
         is_adapt = m.startswith("adaptive")
         shades = ADAPT_SHADES if is_adapt else FIXED_SHADES
         n_before = sum(1 for mm in methods[:k] if mm.startswith("adaptive") == is_adapt)
-        ax.bar(xs, ys, width=w - 0.03, color=shades[n_before % 4], label=pretty(m), zorder=3,
+        # one setting per line ("adaptive: threshold 3 / active stride 2 / idle stride 8") keeps the
+        # legend about as narrow as the longest baseline label
+        label = pretty(m).replace(", ", "\n") if is_adapt else pretty(m)
+        ax.bar(xs, ys, width=w - 0.03, color=shades[n_before % 4], label=label, zorder=3,
                hatch="///" if is_adapt else None, edgecolor=SURFACE, linewidth=0)
         for x, y in zip(xs, ys):
             if not np.isnan(y):
-                ax.text(x, y + 0.02, f"{y:.0%}", ha="center", fontsize=7, color=INK2)
-    ax.set_xticks(np.arange(len(pats)), [p.replace("_", " ") for p in pats])
+                ax.text(x, y + 0.02, f"{y:.0%}", ha="center", fontsize=7 if len(methods) <= 4 else 6.5, color=INK2)
+    ax.set_xticks(np.arange(len(pats)), [CLIP_SHORT.get(p, p.replace("_", " ")) for p in pats])
     ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
     ax.set_ylim(0, 1.12)
     ax.grid(axis="x", visible=False)
     ax.set_title("Share of frames the model ran on, by clip type", loc="left")
-    ax.legend(loc="upper left", bbox_to_anchor=(1.0, 1.0))
+    ax.legend(loc="upper left", bbox_to_anchor=(1.0, 1.0), labelspacing=0.8)
     fig.tight_layout()
     save(fig, args.out or f"patterns_{os.path.basename(os.path.normpath(args.results))}.png")
 
@@ -204,7 +238,9 @@ def timeline(args):
     for s in segs:
         ax1.text((s["start_s"] + s["end_s"]) / 2, top * 0.97, s["label"].replace("Zooming In With Full Hand", "Zoom In"),
                  ha="center", va="top", fontsize=7, color=INK2)
-    ax1.set_title(f"{stem}  ·  {pretty(st.get('method') or 'fixed_stride' + str(st.get('stride')))}  ·  "
+    kind = clip_type(stem)
+    clip = args.title or ("Example clip: " + CLIP_TYPES[kind] if kind in CLIP_TYPES else stem)
+    ax1.set_title(f"{clip}  ·  {pretty(st.get('method') or 'fixed_stride' + str(st.get('stride')))}  ·  "
                   f"model ran on {summary['inference_fraction']:.0%} of frames", loc="left")
     ax1.grid(axis="x", visible=False)
 
@@ -309,7 +345,7 @@ def pick(args):
         ax.plot([rnum(r, "inference_fraction") for r in fixed], [val(r) for r in fixed], color=FIXED, marker="o",
                 markersize=5, label="Fixed stride", zorder=3)
         for r in fixed:
-            ax.annotate(f"s{r['method'].removeprefix('fixed_stride')}", (rnum(r, "inference_fraction"), val(r)),
+            ax.annotate(pretty(r["method"], short=True), (rnum(r, "inference_fraction"), val(r)),
                         textcoords="offset points", xytext=(0, 7), ha="center", fontsize=7, color=INK2)
         ax.scatter([rnum(r, "inference_fraction") for r in bad], [val(r) for r in bad], s=26, color=AXIS,
                    marker=ADAPT_MARKER,
@@ -322,8 +358,8 @@ def pick(args):
             ax.axvline(cx, color=ADAPT, lw=0.8, ls=":", zorder=1)
             ax.scatter([cx], [cy], s=120, facecolors="none", edgecolors=INK, linewidths=1.4, zorder=5,
                        label="Pick: fewest model runs that passes")
-            ax.annotate("pick: " + pretty(chosen["method"]), (cx, cy), xytext=(-10, 9), textcoords="offset points",
-                        ha="right", fontsize=7.5, color=INK, fontweight="bold")
+            ax.annotate("pick: " + pretty(chosen["method"], short=True), (cx, cy), xytext=(-10, 9),
+                        textcoords="offset points", ha="right", fontsize=7.5, color=INK, fontweight="bold")
         ax.set_title(title, loc="left")
         ax.set_xlabel("Share of frames the model ran on")
         ax.set_xlim(0, 1.05)
@@ -356,12 +392,15 @@ def timing_combined(args):
     fig, ax = plt.subplots(figsize=(9, 0.9 + 0.55 * len(rows)))
     ax.barh(y, model, color=colors, height=0.6, zorder=3, edgecolor=SURFACE, linewidth=0,
             hatch=["///" if a else None for a in is_adapt])
-    ax.barh(y, motion, left=model, color=AXIS, height=0.6, zorder=3, edgecolor=SURFACE, linewidth=0,
-            label="Motion check")
+    ax.barh(y, motion, left=model, color=AXIS, height=0.6, zorder=3, edgecolor=SURFACE, linewidth=0)
+    # laptop dots: blue / orange / purple (not red or green, which mean baseline / adaptive here)
     markers = ["o", "s", "D", "v", "P"]
+    laptop_colors = ["#257de0", "#f47230", "#6a4ce2", "#f2a600", "#ee7fac"]
     for k, name in enumerate(laptops):
-        ax.scatter([num(r[f"vs_ref_{name}"]) for r in rows], y, s=14, color=INK, marker=markers[k % 5],
-                   zorder=5, label=f"{name.capitalize()}'s laptop")
+        # small vertical offset per laptop so near-identical values don't hide each other
+        off = (k - (len(laptops) - 1) / 2) * 0.16
+        ax.scatter([num(r[f"vs_ref_{name}"]) for r in rows], y + off, s=26, color=laptop_colors[k % 5],
+                   marker=markers[k % 5], edgecolors=SURFACE, linewidths=0.6, zorder=5 + k, label=f"Laptop {k + 1}")
     hi = max(num(r["vs_ref_max"]) for r in rows)
     for k, r in enumerate(rows):
         save_pct = num(r["saving_vs_ref_mean"])
@@ -374,9 +413,17 @@ def timing_combined(args):
     ax.set_xlim(0, hi * 1.25)
     ref = pretty(args.reference)
     ax.set_xlabel(f"Compute relative to {ref} on the same laptop (1.0 = same; mean of {len(laptops)} laptops)")
-    ax.set_title("Compute cost  ·  red = fixed stride, green (hatched) = adaptive, grey = motion check",
-                 loc="left")
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=len(laptops) + 1, fontsize=7.5)
+    ax.set_title("Compute cost relative to the original demo", loc="left")
+    from matplotlib.patches import Patch
+    bars = [Patch(facecolor=FIXED, label="Baseline (fixed stride)"),
+            Patch(facecolor=ADAPT, hatch="///", edgecolor=SURFACE, linewidth=0, label="Adaptive"),
+            Patch(facecolor=AXIS, label="Motion check")]
+    dots, _ = ax.get_legend_handles_labels()
+    # matplotlib fills legend columns first: interleave so row 1 = bar colours, row 2 = laptops
+    n = max(len(bars), len(dots))
+    blank = Patch(visible=False, label=" ")
+    order = [h for pair in zip(bars + [blank] * (n - len(bars)), dots + [blank] * (n - len(dots))) for h in pair]
+    ax.legend(handles=order, loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=n, fontsize=7.5)
     fig.tight_layout()
     save(fig, args.out or "timing_combined.png")
 
@@ -388,7 +435,7 @@ def main():
     a.add_argument("results")
     a.add_argument("--highlight", nargs="*", default=[])
     a.add_argument("--pattern", default="ALL", help="clip pattern to plot (default: all clips pooled)")
-    a.add_argument("--title", help="figure title, e.g. 'Report set (Ivy's clips)'")
+    a.add_argument("--title", help="figure title, e.g. 'Report set (held out): accuracy vs. compute'")
     b = sub.add_parser("patterns")
     b.add_argument("results")
     b.add_argument("--methods", nargs="+")
@@ -396,6 +443,7 @@ def main():
     c.add_argument("run")
     c.add_argument("--start", type=float)
     c.add_argument("--end", type=float)
+    c.add_argument("--title", help="replace the clip description at the start of the title")
     d = sub.add_parser("timing")
     d.add_argument("results")
     e = sub.add_parser("pick")
