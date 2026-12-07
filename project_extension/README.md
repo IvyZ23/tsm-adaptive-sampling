@@ -1,111 +1,476 @@
-# Adaptive frame sampling extension
+# Adaptive frame sampling for the TSM online gesture demo
 
-Extension of the TSM online gesture demo (`../online_demo`). Everything here
-runs with plain PyTorch on a laptop CPU (or Apple `mps`); no TVM/CUDA needed.
+This folder extends the [TSM online hand-gesture demo](../online_demo/README.md). Training, pretrained checkpoints, and the original Jetson demo are documented in the [TSM repository README](../README.md) ([MIT HAN Lab / temporal-shift-module](https://github.com/mit-han-lab/temporal-shift-module) · [paper](https://arxiv.org/abs/1811.08383) · [project page](https://hanlab18.mit.edu/projects/tsm/)).
+
+```
+@inproceedings{lin2019tsm,
+  title={TSM: Temporal Shift Module for Efficient Video Understanding},
+  author={Lin, Ji and Gan, Chuang and Han, Song},
+  booktitle={Proceedings of the IEEE International Conference on Computer Vision},
+  year={2019}
+}
+```
+
+The online demo uses a MobileNetV2 backbone with a Temporal Shift Module, trained on the [Jester](https://developer.qualcomm.com/software/ai-datasets/jester) gesture set. The released demo runs that model on **every 2nd frame** whether or not anyone is moving. Most of a webcam session is still, so those inference calls do not change the prediction.
+
+This extension keeps that model, those weights, and the same preprocessing and smoothing. It only changes **which frames** are sent to the model:
+
+| Method | Script | What it does |
+|---|---|---|
+| Original TSM demo | `baseline.py --stride 2` | Inference on every 2nd frame |
+| Fixed stride *N* | `baseline.py --stride N` | Inference on every *N*th frame |
+| Adaptive sampling | `adaptive.py` | Cheap motion check, then a short stride while the scene is moving and a long stride while it is still |
+
+
 
 ## Setup
+
+From the repository root:
+
 ```bash
-conda create -n tsm python=3.11 -y && conda activate tsm
+conda create -n tsm python=3.11 -y
+conda activate tsm
 pip install torch torchvision opencv-python pillow numpy psutil matplotlib
 ```
-Pretrained Jester weights download automatically into `weights/` on first run.
 
-Recording test clips: see [RECORDING.md](RECORDING.md).
+The Jester checkpoint downloads into `project_extension/weights/` on the first run.
+
+On a Mac, allow camera access for the terminal or Cursor (System Settings → Privacy & Security → Camera), then restart the app. Press `q` to close a preview window.
+
+Every command below assumes you are in `project_extension/code`.
+
+## Commands
+
+Every command below assumes you are in `project_extension/code`.
+
+### What each script does
+
+| Script | What it does |
+|---|---|
+| `baseline.py` | Runs the TSM model on one webcam or one video, every `--stride` frames. Stride 2 is the original demo. |
+| `adaptive.py` | Same model. A motion check decides a short stride while the scene is moving and a long stride while it is still. |
+| `record_clip.py` | Records a labelled webcam clip: one `.mp4` and one `.json`. |
+| `run_baselines.sh` | Runs `baseline.py` on every `.mp4` sitting directly in `clips/`, then scores them. |
+| `sweep.py` | Runs a grid of strides and adaptive settings on a chosen set of clips, then ranks the settings. |
+| `motion_stats.py` | Measures motion on labelled clips and does not run the model. Use it to pick `--threshold`. |
+| `evaluate.py` | Scores run folders against the gesture intervals in each clip's `.json`. |
+| `timing.py` | Repeats frozen settings on the same clips and records compute time. |
+| `combine_timing.py` | Averages per-laptop timing ratios against stride 2. |
+| `plot.py` | Draws the figures in `figures/`. |
+
+`baseline.py` and `adaptive.py` take **one** input. A folder of people is handled by `sweep.py --clips` or by the shell loop in the sections below.
+
+### What the flags mean
+
+#### Where the video comes from
+
+`--source` is the input to `baseline.py` and `adaptive.py`.
+
+| Flag | Meaning |
+|---|---|
+| `--source 0` | Open **webcam 0** and run live. The number is the camera index. This does not read `clips/`, and it does not run anyone's recordings. |
+| `--source 1` | The next camera, if the machine has one. |
+| `--source ../clips/jing/jing_mixed_steady_20261207-120000.mp4` | That one file. |
+
+Press `q` to close the preview.
+
+#### Which person, and which folder
+
+Recording and batch runs use different flags.
+
+| Flag | Scripts | Meaning |
+|---|---|---|
+| `--recorder jing` | `record_clip.py` | Name stored in the filename and in the `.json`. This alone does not choose a folder. |
+| `--out-dir ../clips/jing` | `record_clip.py` | Folder the `.mp4` and `.json` are written to. Default is `project_extension/clips/`, one shared directory. |
+| `--preset mixed_steady` | `record_clip.py` | Built-in gesture script. `--list-presets` prints them. |
+| `--gesture "Swiping Left"` | `record_clip.py` | Record one gesture, repeated. `--pattern fast` tags the clip for later grouping. |
+| `--script "..."` | `record_clip.py` | Your own sequence. Steps are separated by `;`. |
+| `--camera 0` | `record_clip.py` | Which webcam to record from. Default is 0. |
+| `--clips ../clips/jing/*.mp4` | `sweep.py`, `motion_stats.py`, `timing.py` | Exactly these files. This is how you run **one person's folder**. |
+| `--clips ../clips/*/*.mp4` | same | Every person's folder under `clips/`. |
+| `--recorder jing` | `sweep.py`, `motion_stats.py`, `timing.py`, `evaluate.py` | Clips whose `.json` says `"recorder": "jing"`, and that live **directly** in `clips/` (no subfolder). |
+| `--pattern fast_gestures` | `sweep.py` | Only clips with that pattern tag. |
+
+Give each person a folder when you record. Analysis then points at that folder, or at all of them:
+
+```text
+project_extension/clips/jing/     jing's .mp4 + .json pairs
+project_extension/clips/jenna/
+project_extension/runs/jing/      logs from jing's clips (frames.csv, summary.json)
+project_extension/results/jing/   scores for those runs
+```
+
+The clips already in this repo sit in the shared `clips/` directory, with the person in the filename (`ivy_...`, `jenna_...`, `jing_...`). For those, `--recorder ivy` still selects one person. `run_baselines.sh` sees every top-level `clips/*.mp4` and does not look inside `clips/jing/`.
+
+#### How often the model runs
+
+`baseline.py`:
+
+| Flag | Meaning |
+|---|---|
+| `--stride 2` | Run the model on every 2nd frame. This is the original TSM demo. |
+| `--stride 1` | Every frame. |
+| `--stride 4` | Every 4th frame. Any integer works the same way. |
+
+`adaptive.py`. The poster setting is threshold 3, active stride 2, idle stride 8, hold 1 second. A frame whose motion score reaches the threshold makes the sampler **active** for `--hold` seconds; otherwise it is **idle**.
+
+| Flag | Meaning |
+|---|---|
+| `--threshold 3` | Motion score (0–255) that counts as movement. Mean absolute difference of a 64×64 grayscale centre crop. |
+| `--active-stride 2` | While active, run the model every 2nd frame. |
+| `--idle-stride 8` | While idle, run the model every 8th frame. `0` means never run while idle. |
+| `--hold 1` | Seconds to stay active after the last frame that crossed the threshold. |
+| `--burst` | Also run the model on the frame that switches from idle to active. Off in the reported runs. |
+| `--reset-after 3` | After this many seconds with no motion, clear the model's shift buffers and the smoothing history. `0` means never. |
+
+A name like `adaptive_t3_a2_i8_h1` is those four numbers: **t**hreshold, **a**ctive stride, **i**dle stride, **h**old. `_burst` and `_r3` are the two optional flags.
+
+#### Device, preview, and where a run is saved
+
+Shared by `baseline.py` and `adaptive.py`. `sweep.py` and `timing.py` pass `--device` and `--threads` through.
+
+| Flag | Meaning |
+|---|---|
+| `--device cpu` | `cpu` (default) or `mps` (Apple GPU). Use `cpu` when you compare timing. |
+| `--threads 4` | PyTorch CPU threads. Keep this fixed across runs you compare. |
+| `--no-display` | No preview window. Use this for a folder of clips. |
+| `--display` | Force the preview window. |
+| `--max-frames 300` | Stop after this many frames. |
+| `--run-name NAME` | Folder name under the output directory. Default is built from the clip, the method, and the time. |
+| `--out-dir ../runs/jing` | Where `frames.csv` and `summary.json` go. Default is `project_extension/runs`. |
+| `--fix-bgr` | Feed RGB to the model. The original demo feeds BGR; leave this off to match it. |
+
+Each run writes `frames.csv` (one row per frame) and `summary.json` (settings, inference count, model time, CPU).
+
+#### Scoring, grids, and figures
+
+| Flag | Script | Meaning |
+|---|---|---|
+| `--tolerance 1.0` | `evaluate.py` | Seconds after a gesture ends during which the correct class still counts. Smoothing lags. |
+| `--out-dir ../results/jing` | `evaluate.py` | Where the score CSVs are written. |
+| `--baseline-strides 1 2 4` | `sweep.py` | Fixed strides to include in the grid. |
+| `--thresholds`, `--active-strides`, `--idle-strides`, `--holds` | `sweep.py` | Every combination of these is one adaptive setting. |
+| `--no-adaptive` | `sweep.py` | Only the baseline strides. |
+| `--jobs 2` | `sweep.py` | How many clips to run at once. Fine for accuracy. Leave it at 1 for timing. |
+| `--reference fixed_stride2` | `sweep.py`, `timing.py`, `plot.py` | The method savings and the pick rule are compared against. |
+| `--results ../results/jing` | `sweep.py` | Score tables for that grid. |
+| `--adaptive adaptive_t3_a2_i8_h1` | `timing.py` | Frozen adaptive settings to time, written as method names. |
+| `--strides 1 2 4` | `timing.py` | Fixed strides to time alongside them. |
+| `--repeats 3` | `timing.py` | How many times each method is repeated. |
+| `--dry-run` | `sweep.py`, `timing.py` | Print the run list and do not start it. |
+
+A gesture counts as detected when the correct class appears on the **smoothed** prediction between its start and its end plus `--tolerance`. `evaluate.py` writes:
+
+| File | Contents |
+|---|---|
+| `per_run.csv` | One row per run |
+| `summary.csv` | Grouped by method, device, and clip pattern |
+| `segments.csv` | One row per gesture per run |
+| `by_segment.csv` | Gestures pooled by speed, by the pause before the gesture, and by class |
+
+| Column | Meaning |
+|---|---|
+| `detection_rate` | Fraction of gesture segments detected |
+| `latency_s_p50` | Median seconds from the marked start to the first correct prediction |
+| `seg_frame_acc` | Fraction of in-gesture frames showing the right class |
+| `misclass_per_seg` | Wrong-gesture predictions that start during a gesture, per segment |
+| `false_pos_per_min` | Gesture predictions that start during background, per minute |
+| `inference_fraction` | Inference calls / frames |
+| `inference_ms_mean` | Mean time per inference call |
+| `model_time_s` | Total model time |
+| `compute_time_s` | Model time plus motion-check time |
+| `avg_cpu_percent` | Average CPU, where 100% is one core |
+
+An unlabelled video still runs. `evaluate.py` scores a clip only when the `.json` is next to the `.mp4`.
+
+### Live webcam
+
+Original TSM demo, every 2nd frame:
+
+```bash
+python baseline.py --source 0 --stride 2
+```
+
+Every frame, or every 4th frame:
+
+```bash
+python baseline.py --source 0 --stride 1 --device cpu --threads 4
+python baseline.py --source 0 --stride 4 --device cpu --threads 4
+```
+
+Adaptive sampling, the poster setting. The preview shows the motion score and `ACTIVE` or `idle`:
+
+```bash
+python adaptive.py --source 0 \
+  --threshold 3 --active-stride 2 --idle-stride 8 --hold 1
+```
+
+The other two settings that were carried to the held-out set:
+
+```bash
+python adaptive.py --source 0 --threshold 1.5 --active-stride 2 --idle-stride 8 --hold 1
+python adaptive.py --source 0 --threshold 1.5 --active-stride 2 --idle-stride 6 --hold 1
+```
+
+Optional extras, off in the reported runs:
+
+```bash
+python adaptive.py --source 0 --threshold 3 --active-stride 2 --idle-stride 8 --hold 1 --burst
+python adaptive.py --source 0 --threshold 3 --active-stride 2 --idle-stride 8 --hold 1 --reset-after 3
+```
+
+### Record into one person's folder
+
+Camera position, the gestures, and the SPACE-bar timing are in **[RECORDING.md](RECORDING.md)**. `SPACE` marks the start and end of a gesture, `x` discards the take, `q` stops early and saves.
+
+```bash
+python record_clip.py --list-presets
+
+python record_clip.py --recorder jing --preset mixed_steady --out-dir ../clips/jing
+python record_clip.py --recorder jing --preset short_waits --out-dir ../clips/jing
+python record_clip.py --recorder jing --preset fast_gestures --out-dir ../clips/jing
+python record_clip.py --recorder jing --preset mixed_steady_b --out-dir ../clips/jing
+python record_clip.py --recorder jing --preset short_waits_b --out-dir ../clips/jing
+python record_clip.py --recorder jing --preset fast_gestures_b --out-dir ../clips/jing
+
+# one person only: 15 s of movement that is not a gesture
+python record_clip.py --recorder jing --preset busy --out-dir ../clips/jing
+```
+
+One repeated gesture, or a script you write:
+
+```bash
+python record_clip.py --recorder jing --gesture "Swiping Left" --pattern fast --out-dir ../clips/jing
+python record_clip.py --recorder jing --gesture "No gesture" --pattern idle --out-dir ../clips/jing
+python record_clip.py --recorder jing \
+  --script "Thumb Up; wait 4; Swiping Left@fast; wait 1; Swiping Right@fast" \
+  --out-dir ../clips/jing
+```
+
+Replace `jing` with the person's name. Each command writes `../clips/jing/<name>.mp4` and the matching `.json`.
+
+### Run one person's folder
+
+One file, original demo and the poster adaptive setting. Logs go to `runs/jing/`, scores to `results/jing/`:
+
+```bash
+python baseline.py --source ../clips/jing/jing_mixed_steady_20261207-120000.mp4 \
+  --stride 2 --device cpu --threads 4 --no-display \
+  --out-dir ../runs/jing
+
+python adaptive.py --source ../clips/jing/jing_mixed_steady_20261207-120000.mp4 \
+  --threshold 3 --active-stride 2 --idle-stride 8 --hold 1 \
+  --device cpu --threads 4 --no-display \
+  --out-dir ../runs/jing
+
+python evaluate.py ../runs/jing --out-dir ../results/jing
+```
+
+Every clip in that folder. Stride 2 only:
+
+```bash
+for f in ../clips/jing/*.mp4; do
+  python baseline.py --source "$f" --stride 2 --device cpu --threads 4 --no-display \
+    --out-dir ../runs/jing
+done
+python evaluate.py ../runs/jing --out-dir ../results/jing
+```
+
+Strides 1, 2, and 4 together with the poster adaptive setting. Finished runs are skipped, so stopping and pasting the same command continues the grid.
+
+```bash
+python sweep.py --clips ../clips/jing/*.mp4 \
+  --baseline-strides 1 2 4 \
+  --thresholds 3 --active-strides 2 --idle-strides 8 --holds 1 \
+  --reference fixed_stride2 \
+  --device cpu --threads 4 --jobs 2 \
+  --out-dir ../runs/jing --results ../results/jing
+
+python motion_stats.py --clips ../clips/jing/*.mp4
+```
+
+Clips that are still loose in `clips/` (the set already in the repo) are selected by name instead of by folder:
+
+```bash
+python sweep.py --recorder jing \
+  --baseline-strides 1 2 4 \
+  --thresholds 3 --active-strides 2 --idle-strides 8 --holds 1 \
+  --reference fixed_stride2 \
+  --device cpu --threads 4 --jobs 2 \
+  --out-dir ../runs/jing --results ../results/jing
+```
+
+### Run every person's folder
+
+```bash
+python sweep.py --clips ../clips/*/*.mp4 \
+  --baseline-strides 1 2 4 \
+  --thresholds 3 --active-strides 2 --idle-strides 8 --holds 1 \
+  --reference fixed_stride2 \
+  --device cpu --threads 4 --jobs 2 \
+  --out-dir ../runs/all --results ../results/all
+```
+
+That glob is `clips/<name>/*.mp4`. It does not include files sitting directly in `clips/`. For the shared folder the repo has today, this runs everyone:
+
+```bash
+./run_baselines.sh
+./run_baselines.sh cpu 4 1 2 4
+```
+
+`./run_baselines.sh` takes device, thread count, then the strides. The default is `cpu`, 4 threads, strides 1 2 3 4. It writes under `project_extension/runs/` and then calls `evaluate.py`.
+
+### Score a run folder
+
+```bash
+python evaluate.py ../runs/jing --out-dir ../results/jing
+python evaluate.py ../runs/jing --recorder jing --out-dir ../results/jing
+python evaluate.py ../runs/all --tolerance 1.0 --out-dir ../results/all
+python evaluate.py
+```
+
+The last command scores every run in `project_extension/runs`.
+
+### Reproduce the sweep, the timing, and the figures
+
+Tuning set: Jenna's and Jing's clips (72 gestures). Report set, used only after the settings were frozen: Ivy's clips, including `busy` (36 gestures). The pick rule and the three frozen settings are written up in [FINAL_SETTINGS.md](FINAL_SETTINGS.md).
+
+The 24-setting grid that was actually run (threshold × active stride × idle stride, hold fixed at 1 s):
+
+```bash
+python sweep.py --jobs 2 \
+  --recorder jenna jing \
+  --thresholds 1 1.5 2 3 \
+  --active-strides 1 2 \
+  --idle-strides 4 6 8 \
+  --holds 1 \
+  --reference fixed_stride2 \
+  --out-dir ../runs_sweep --results ../results_sweep
+```
+
+That grid is 24 settings. The printed pick uses stride 2 as the reference (at most one extra miss, at most 0.2 s of extra median latency, then the fewest model runs). Fixed-stride runs already in `project_extension/runs/` for the same clips are included in the score. If those are missing, add `--baseline-strides 1 2 4` to the same command. The ranking is also written to `results_sweep/ranking.txt`.
+
+Add one extra cell without rerunning the grid (`--burst`, or another threshold):
+
+```bash
+python sweep.py --recorder jenna jing \
+  --thresholds 1.5 --active-strides 2 --idle-strides 6 --holds 1 --burst \
+  --reference fixed_stride2 \
+  --out-dir ../runs_sweep --results ../results_sweep
+```
+
+Timing alternates methods and repeats so no setting always runs while the laptop is cold. Leave the machine idle and plugged in. This is a long run (on the order of half an hour or more).
+
+```bash
+python timing.py \
+  --adaptive adaptive_t3_a2_i8_h1 adaptive_t1.5_a2_i8_h1 adaptive_t1.5_a2_i6_h1 \
+  --strides 1 2 4 \
+  --recorder ivy --repeats 3 --device cpu --threads 4 \
+  --dry-run
+
+python timing.py \
+  --adaptive adaptive_t3_a2_i8_h1 adaptive_t1.5_a2_i8_h1 adaptive_t1.5_a2_i6_h1 \
+  --strides 1 2 4 \
+  --recorder ivy --repeats 3 --device cpu --threads 4
+```
+
+Each laptop writes `results_timing/timing_summary.csv`. Rename that file to `timing_summary_<laptop>.csv`, collect them in one `results_timing/` folder, then:
+
+```bash
+python combine_timing.py
+python plot.py timing-combined ../results_timing --out timing_combined.png
+```
+
+`combine_timing.py` never mixes raw seconds across laptops. It divides each machine by its own stride-2 time, then averages those ratios.
+
+Redraw the figures in `figures/`:
+
+```bash
+python plot.py pick ../results_sweep --reference fixed_stride2 --out pick_results_sweep.png
+python plot.py tradeoff ../results_sweep \
+  --title "Tuning set: accuracy vs. compute" \
+  --highlight adaptive_t3_a2_i8_h1 adaptive_t1.5_a2_i8_h1 adaptive_t1.5_a2_i6_h1 \
+  --out tradeoff_results_sweep.png
+python plot.py tradeoff ../results_timing/accuracy \
+  --title "Report set (held out): accuracy vs. compute" \
+  --highlight adaptive_t3_a2_i8_h1 adaptive_t1.5_a2_i8_h1 adaptive_t1.5_a2_i6_h1 \
+  --out tradeoff_report.png
+python plot.py patterns ../results_timing/accuracy \
+  --methods fixed_stride1 fixed_stride2 fixed_stride4 \
+            adaptive_t3_a2_i8_h1 adaptive_t1.5_a2_i8_h1 adaptive_t1.5_a2_i6_h1 \
+  --out patterns_report.png
+python plot.py timeline \
+  ../runs_timing/ivy_mixed_steady_20261129-114613__adaptive_t1.5_a2_i8_h1__rep1 \
+  --out timeline_report.png
+python plot.py timing ../results_timing --out timing.png
+```
+
+## Results
+
+Numbers below are the held-out report set (Ivy, 36 labelled gestures) unless noted. Compute is the mean, over three MacBooks, of (model time + motion-check time) divided by that laptop's stride-2 compute. The selected setting is `adaptive_t3_a2_i8_h1`.
+
+| Method | Frames the model ran on | Gestures detected | Median latency | False gestures / min | Compute vs stride 2 |
+|---|---:|---:|---:|---:|---:|
+| Stride 1 | 100% | 35/36 (97%) | 0.83 s | 0.41 | 2.00× |
+| Stride 2 (original demo) | 50% | 36/36 | 0.83 s | 0.00 | 1.00× |
+| Stride 4 | 25% | 36/36 | 0.95 s | 0.00 | 0.49× |
+| Adaptive, threshold 3, active 2, idle 8 | 23% | 36/36 | 0.83 s | 0.81 | 0.53× |
+| Adaptive, threshold 1.5, active 2, idle 8 | 26% | 36/36 | 0.83 s | 0.00 | 0.60× |
+| Adaptive, threshold 1.5, active 2, idle 6 | 29% | 36/36 | 0.83 s | 0.00 | 0.65× |
+
+Relative to the original demo, the selected setting runs the model on 23% of frames (50% for stride 2) and uses 0.53× the compute, motion check included. Median latency matches stride 2 at 0.83 s. Stride 4 is slightly cheaper (0.49×) and 0.12 s slower to the first correct prediction. The selected threshold adds about 0.8 false gestures per minute on this set; the two threshold-1.5 settings do not, and they cost 0.60× and 0.65×.
+
+By clip type the selected setting stays in a narrow band: 21% of frames on fast gestures, 23% on the 4 s pauses, 25% on the 1 s pauses, and 24% on the no-gesture `busy` clip. Stride 2 is 50% on every clip.
+
+On the tuning set the same rule (at most one missed gesture versus stride 2, and at most 0.2 s of extra median latency, then the fewest model runs) kept 10 of 24 adaptive settings. The pick ran on 23% of frames, detected 66 of 72 gestures, and had a 0.50 s median latency. Latency on the report set is higher for every method, including stride 2; the comparison that matters is within a set.
+
+![How the adaptive setting was picked on the tuning set](figures/pick_results_sweep.png)
+
+*Tuning set. Grey points fail the detection or latency rule. The circled point is the passing setting with the fewest model runs: threshold 3, active stride 2, idle stride 8.*
+
+![Tuning set accuracy against the share of frames the model ran on](figures/tradeoff_results_sweep.png)
+
+*Tuning set. The red line is fixed stride. The three marked adaptive settings are the ones frozen for the report set.*
+
+![Report set accuracy against the share of frames the model ran on](figures/tradeoff_report.png)
+
+*Held-out report set. Detection stays at 100% for stride 2, stride 4, and all three adaptive settings. Stride 4 is the latency outlier. The selected setting (light green) is the false-positive outlier.*
+
+![Share of frames the model ran on, by clip type](figures/patterns_report.png)
+
+*The adaptive bars move a few points with the clip. The fixed-stride bars do not.*
+
+![Motion, model calls, and the on-screen prediction for one clip](figures/timeline_report.png)
+
+*One mixed clip, threshold 1.5, active stride 2, idle stride 8. Motion peaks line up with the marked gestures, and those peaks are where the model runs densely. Idle gaps run every 8th frame. Green is the correct class on screen; red is a wrong class.*
+
+![Compute relative to stride 2, mean of three laptops](figures/timing_combined.png)
+
+*Bars are the mean ratio to stride 2 on the same laptop. The grey cap is the motion check (about 11–13% of adaptive compute). Dots are the three laptops.*
+
+The motion check itself is a 64×64 grayscale difference, about 0.9 ms per frame.
+
+What this dataset does not show: the clips are scripted webcam takes, so a new room, camera, or unscripted session can need a new `--threshold`. Check that with `motion_stats.py` before trusting a setting on new footage.
 
 ## Layout
-- `code/tsm_common.py` – model loading, preprocessing, output smoothing (shared by all methods)
-- `code/runner.py` – frame loop shared by baseline and adaptive (logging, timing)
-- `code/baseline.py` – Phase 1: fixed-rate baseline (`--stride N`)
-- `code/adaptive.py` – Phase 2: motion-aware sampling (threshold, active/idle stride, hold)
-- `code/motion_stats.py` – motion scores of the clips, for choosing thresholds
-- `code/sweep.py` – run a grid of settings over a set of clips, score and rank them
-- `code/timing.py` – Stage 3: strides vs final adaptive settings, alternated, repeated, medians
-- `code/plot.py` – figures for the report (`figures/`)
-- `code/record_clip.py` – record a labelled webcam clip into `clips/`
-- `code/evaluate.py` – score runs against clip labels, write `results/`
-- `code/run_baselines.sh` – run every clip at strides 1–4, then evaluate
-- `clips/` – recorded clips (`.mp4`) and their labels (`.json`)
-- `results/` – `per_run.csv` and `summary.csv` from `evaluate.py`
-- `runs/<run-name>/` – per-run `frames.csv` + `summary.json` (git-ignored)
-- `runs_sweep/`, `results_sweep/` – tuning runs and their scores
-- `weights/` – downloaded checkpoint (git-ignored)
 
-## Phase 1: baseline
-```bash
-cd code
-python baseline.py --source 0 --stride 2      # live webcam demo, original rate
-
-# 1. record labelled clips (SPACE marks gesture start/end, Q saves, X discards)
-python record_clip.py --gesture "Swiping Left" --pattern fast    # one gesture, repeated
-python record_clip.py --gesture "No gesture" --pattern idle
-python record_clip.py --list-presets                             # mixed-gesture scripts
-python record_clip.py --preset mixed_speeds                      # on-screen prompts tell you what to do
-
-# 2. run fixed-rate baselines on every clip and evaluate
-./run_baselines.sh                 # cpu, 4 threads, strides 1 2 3 4
-./run_baselines.sh mps 4 1 2       # or: device, threads, strides
-```
-Use the same `--threads` and `--device` for every run you want to compare.
-
-### Metrics (`evaluate.py`)
-Scored on the smoothed prediction the demo displays. A gesture counts as
-detected if the correct class appears between its start and its end plus
-`--tolerance` (default 1 s, because smoothing lags).
-
-| column | meaning |
+| Path | Role |
 |---|---|
-| detect | fraction of gesture segments detected |
-| lat_s | seconds from gesture start to first correct prediction |
-| seg_acc | fraction of in-gesture frames showing the right class |
-| mis/seg | wrong-gesture predictions starting during a gesture, per segment |
-| fp/min | gesture predictions starting during background, per minute |
-| inf_frac | inference calls / frames |
-| inf_ms, model_s, cpu% | mean inference time, total model time, avg CPU (100% = 1 core) |
-| compute_s | model time + motion-check time (adaptive overhead included) |
-
-`evaluate.py` also breaks gestures down by speed, by the pause before the
-gesture (short <3.5 s, normal 3.5–8 s, long >8 s) and by gesture class, pooling
-single-gesture and mixed clips (`results/by_segment.csv`).
-
-Runs are grouped by method (`fixed_strideN`, or `settings.method` for later
-adaptive runs), device and the clip's `--pattern` tag.
-
-## Phase 2: adaptive sampling
-
-Each frame gets a motion score (mean absolute difference of 64x64 grayscale
-centre crops of consecutive frames, 0–255). Motion at or above `--threshold`
-makes the sampler ACTIVE for `--hold` seconds, running the model every
-`--active-stride` frames; otherwise it is IDLE and runs every `--idle-stride`
-frames. Same model and weights, no retraining. Decisions use frame counts, so
-results on a clip are identical on every computer.
-
-Tuning set: Jenna's and Jing's clips. Report set: Ivy's clips (including
-`busy`), used only once the settings are frozen.
-
-```bash
-cd code
-python adaptive.py --source 0                  # live demo with motion / ACTIVE overlay
-python motion_stats.py                         # motion levels of the tuning clips
-python sweep.py --jobs 2                       # 24-setting grid on the tuning set, ranked
-python sweep.py --thresholds 1.5 --idle-strides 6 --holds 1 --burst     # try an extra
-python sweep.py --recorder ivy --thresholds 1.5 --idle-strides 6 --holds 1 \
-    --out-dir ../runs_report --results ../results_report               # frozen setting, report set
-```
-`sweep.py` skips finished runs, so Ctrl+C and rerunning the same command
-continues where it stopped.
-
-## Stage 3: timing and figures
-```bash
-cd code
-# final settings from the sweep; Ivy's clips, strides 1 and 2, 3 repeats, alternated (~35 min, laptop idle)
-python timing.py --adaptive adaptive_t1.5_a1_i6_h1 adaptive_t2_a2_i8_h1
-python timing.py --adaptive ... --dry-run          # show the run order first
-
-python plot.py tradeoff ../results_sweep --highlight adaptive_t1.5_a1_i6_h1
-python plot.py patterns ../results_report --methods fixed_stride1 fixed_stride2 adaptive_t1.5_a1_i6_h1
-python plot.py timeline ../runs_report/<an adaptive run> --start 0 --end 40
-python plot.py timing ../results_timing
-```
-Timing numbers are only comparable within one laptop; report savings relative
-to `fixed_stride2` (the original demo). Accuracy from `results_timing/accuracy/`
-is identical to the report-set run (the script checks repeats match).
+| `code/tsm_common.py` | Model load, preprocessing, smoothing. Shared by every method. |
+| `code/runner.py` | Frame loop, logging, timing. |
+| `code/baseline.py` | Fixed stride. |
+| `code/adaptive.py` | Motion-aware sampling. |
+| `code/record_clip.py` | Webcam capture with labels. See [RECORDING.md](RECORDING.md). |
+| `code/motion_stats.py` | Motion scores, for choosing a threshold. |
+| `code/sweep.py` | Grid of settings over a set of clips, then rank them. |
+| `code/evaluate.py` | Score runs against the label files. |
+| `code/timing.py` | Alternated, repeated timing of frozen settings. |
+| `code/combine_timing.py` | Average per-laptop ratios to stride 2. |
+| `code/plot.py` | Figures in `figures/`. |
+| `code/run_baselines.sh` | Every clip at several strides, then evaluate. |
+| `clips/` | Shared `.mp4` + `.json` pairs already in the repo. New recordings go in `clips/<name>/`. |
+| `runs/`, `runs/<name>/`, `runs_sweep/`, `runs_timing/` | Per-run `frames.csv` and `summary.json`. |
+| `results/`, `results/<name>/`, `results_sweep/`, `results_timing/` | Score tables. Report-set accuracy is `results_timing/accuracy/`. |
+| `figures/` | The plots above. |
+| `weights/` | Downloaded Jester checkpoint. |
+| [FINAL_SETTINGS.md](FINAL_SETTINGS.md) | Frozen settings and the pick rule. |
