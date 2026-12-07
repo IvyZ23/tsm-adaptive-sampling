@@ -21,6 +21,7 @@ Recording test clips: see [RECORDING.md](RECORDING.md).
 - `code/sweep.py` – run a grid of settings over a set of clips, score and rank them
 - `code/timing.py` – Stage 3: strides vs final adaptive settings, alternated, repeated, medians
 - `code/plot.py` – figures for the report (`figures/`)
+- `code/demo_split.py` – live split-screen demo: original (stride 2) vs adaptive on the same webcam feed
 - `code/record_clip.py` – record a labelled webcam clip into `clips/`
 - `code/evaluate.py` – score runs against clip labels, write `results/`
 - `code/run_baselines.sh` – run every clip at strides 1–4, then evaluate
@@ -109,3 +110,12 @@ python plot.py timing ../results_timing
 Timing numbers are only comparable within one laptop; report savings relative
 to `fixed_stride2` (the original demo). Accuracy from `results_timing/accuracy/`
 is identical to the report-set run (the script checks repeats match).
+
+## Live demo
+```bash
+cd code
+python demo_split.py                         # webcam: original vs adaptive side by side
+python demo_split.py --source ../clips/ivy_busy_20261129-115458.mp4 --loop      # replay a clip
+python demo_split.py --source ../clips/<clip>.mp4 --no-display --save ../demo.mp4  # backup video
+```
+Keys: `q` quit, `r` reset counters, `space` pause, `t` threshold slider.
