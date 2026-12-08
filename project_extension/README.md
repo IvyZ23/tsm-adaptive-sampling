@@ -116,6 +116,7 @@ is identical to the report-set run (the script checks repeats match).
 cd code
 python demo_split.py                         # webcam: original vs adaptive side by side
 python demo_split.py --source ../clips/ivy_busy_20261129-115458.mp4 --loop      # replay a clip
+python demo_split.py --source ../clips/a.mp4 ../clips/b.mp4 ../clips/c.mp4 --loop   # several clips in order, repeated
 python demo_split.py --source ../clips/<clip>.mp4 --no-display --save ../demo.mp4  # backup video
 ```
 Keys: `q` quit, `r` reset counters, `space` pause, `t` threshold slider.

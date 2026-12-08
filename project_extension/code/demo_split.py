@@ -16,6 +16,7 @@ Keys:   q / Esc quit    r reset counters    space pause    t show/hide threshold
 Examples:
     python demo_split.py                                      # webcam 0
     python demo_split.py --source ../clips/ivy_busy_20261129-115458.mp4 --loop
+    python demo_split.py --source ../clips/a.mp4 ../clips/b.mp4 ../clips/c.mp4 --loop   # play in order, repeat
     python demo_split.py --source ../clips/x.mp4 --no-display --save ../demo.mp4   # render a backup video
 
 Nothing is written to runs/; this script is for showing, not for measuring.
@@ -24,6 +25,7 @@ poster's numbers (timing.py) rather than this screen's.
 """
 import argparse
 import collections
+import os
 import time
 
 import cv2
@@ -119,7 +121,7 @@ def draw_panel(frame, lane, mirror, ran, subtitle, chip=None):
     return np.concatenate((head, img, bar), axis=0)
 
 
-def draw_bottom(orig, adap, policy, motion_hist, agree, seen, loop_fps, paused):
+def draw_bottom(orig, adap, policy, motion_hist, agree, seen, loop_fps, paused, clip_label=""):
     h = 250
     img = np.full((h, W, 3), 248, np.uint8)
     cv2.line(img, (0, 0), (W, 0), LIGHT, 2)
@@ -134,7 +136,8 @@ def draw_bottom(orig, adap, policy, motion_hist, agree, seen, loop_fps, paused):
     text(img, "(model + motion-check time, this session)", (150, 60), 0.45, GREY)
     if seen:
         text_right(img, f"same prediction on {agree / seen:.0%} of frames", W - 16, 38, 0.6)
-    text_right(img, f"{loop_fps:4.1f} fps" + ("   PAUSED" if paused else ""), W - 16, 60, 0.45, GREY)
+    text_right(img, (clip_label + "   " if clip_label else "") + f"{loop_fps:4.1f} fps" +
+               ("   PAUSED" if paused else ""), W - 16, 60, 0.45, GREY)
 
     # Row 2: motion score vs threshold
     x0, x1, y_top, y_bot = 100, W - 16, 88, 168
@@ -165,7 +168,8 @@ def draw_bottom(orig, adap, policy, motion_hist, agree, seen, loop_fps, paused):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--source", default="0", help="webcam index (e.g. 0) or path to a video file")
+    p.add_argument("--source", nargs="+", default=["0"],
+                   help="webcam index (e.g. 0), or one or more video files played in order")
     p.add_argument("--device", default="cpu", choices=["cpu", "mps"])
     p.add_argument("--threads", type=int, default=None, help="torch CPU threads")
     p.add_argument("--fix-bgr", action="store_true", help="feed true RGB to the model (original demo feeds BGR)")
@@ -174,7 +178,7 @@ def main():
     p.add_argument("--active-stride", type=int, default=2)
     p.add_argument("--idle-stride", type=int, default=8)
     p.add_argument("--hold", type=float, default=1.0)
-    p.add_argument("--loop", action="store_true", help="restart a video file when it ends")
+    p.add_argument("--loop", action="store_true", help="after the last video file, start again from the first")
     p.add_argument("--no-display", dest="display", action="store_false", help="no window (use with --save)")
     p.add_argument("--save", default=None, help="also write the rendered demo to this .mp4")
     p.add_argument("--max-frames", type=int, default=None)
@@ -183,8 +187,18 @@ def main():
     if args.threads:
         torch.set_num_threads(args.threads)
     device = pick_device(args.device)
-    cap, is_webcam, src_fps = open_source(args.source)
+    sources = args.source
+    if len(sources) > 1 and any(s.isdigit() for s in sources):
+        raise SystemExit("Give either one webcam index or a list of video files, not both")
+    src_idx = 0
+    cap, is_webcam, src_fps = open_source(sources[0])
     fps = src_fps if src_fps > 1 else 30.0
+
+    def clip_label():
+        if is_webcam:
+            return ""
+        name = os.path.splitext(os.path.basename(sources[src_idx]))[0]
+        return f"clip {src_idx + 1}/{len(sources)}: {name}" if len(sources) > 1 else name
 
     net = load_model(device)
     with torch.no_grad():  # warm-up
@@ -213,17 +227,30 @@ def main():
     canvas = None
     loop_fps, t_last = 0.0, time.perf_counter()
     pace_t0, pace_i0 = time.perf_counter(), 0   # file playback runs at the clip's frame rate
-    print(f"Demo: source={args.source} device={device}. Keys: q quit, r reset, space pause, t slider")
+    print(f"Demo: source={' '.join(sources)} device={device}. Keys: q quit, r reset, space pause, t slider")
     try:
         while True:
             if not paused:
                 ok, frame = cap.read()
                 if not ok:
-                    if args.loop and not is_webcam:
-                        cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                        pace_t0, pace_i0 = time.perf_counter(), i
-                        continue
-                    break
+                    if is_webcam:
+                        break
+                    nxt = src_idx + 1
+                    if nxt == len(sources):
+                        if not args.loop:
+                            break
+                        nxt = 0
+                    # Next clip (or the same one again): fresh model state on both
+                    # sides, and the cut between clips doesn't count as motion.
+                    cap.release()
+                    cap, _, src_fps = open_source(sources[nxt])
+                    src_idx = nxt
+                    fps = src_fps if src_fps > 1 else 30.0
+                    for lane in (orig, adap):
+                        lane.reset_state()
+                    policy.prev = None
+                    pace_t0, pace_i0 = time.perf_counter(), i
+                    continue
                 ran = [orig.decide(frame, i), adap.decide(frame, i)]
                 if any(ran):
                     t0 = time.perf_counter()
@@ -245,7 +272,7 @@ def main():
                                       draw_panel(frame, adap, is_webcam, ran[1], adap_sub, chip)), axis=1)
                 cv2.line(top, (PANEL_W, 0), (PANEL_W, top.shape[0]), LIGHT, 2)
                 canvas = np.concatenate((top, draw_bottom(orig, adap, policy, motion_hist, agree, seen,
-                                                          loop_fps, paused)), axis=0)
+                                                          loop_fps, paused, clip_label())), axis=0)
                 if args.save:
                     if writer is None:
                         writer = cv2.VideoWriter(args.save, cv2.VideoWriter_fourcc(*"mp4v"), fps,
