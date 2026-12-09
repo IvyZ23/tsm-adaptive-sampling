@@ -16,7 +16,7 @@ git clone https://github.com/IvyZ23/tsm-adaptive-sampling.git
 cd tsm-adaptive-sampling/project_extension/code
 conda create -n tsm python=3.11 -y
 conda activate tsm
-pip install torch torchvision opencv-python pillow numpy psutil
+pip install -r ../requirements.txt
 ```
 
 ## 2. Camera position (same for everyone)

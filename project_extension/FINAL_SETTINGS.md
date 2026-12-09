@@ -19,7 +19,9 @@ say so in the report.
 
   The pick is the setting that passes with the fewest model runs.
 - **Results:** 10 of 24 settings passed. Full table in
-  `results_sweep/ranking.txt`; figure in `figures/pick_results_sweep.png`.
+  `results_sweep/ranking.txt`, which is not in the repo; `sweep.py` writes it
+  (see "Reproduce the sweep" in [README.md](README.md)). Figure in
+  `figures/pick_results_sweep.png`.
 
 ## The three settings
 

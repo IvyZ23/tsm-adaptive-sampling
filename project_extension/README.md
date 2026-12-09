@@ -21,8 +21,6 @@ This extension keeps that model, those weights, and the same preprocessing and s
 | Fixed stride *N* | `baseline.py --stride N` | Inference on every *N*th frame |
 | Adaptive sampling | `adaptive.py` | Cheap motion check, then a short stride while the scene is moving and a long stride while it is still |
 
-
-
 ## Setup
 
 From the repository root:
@@ -30,14 +28,12 @@ From the repository root:
 ```bash
 conda create -n tsm python=3.11 -y
 conda activate tsm
-pip install torch torchvision opencv-python pillow numpy psutil matplotlib
+pip install -r project_extension/requirements.txt
 ```
 
 The Jester checkpoint downloads into `project_extension/weights/` on the first run.
 
 On a Mac, allow camera access for the terminal or Cursor (System Settings → Privacy & Security → Camera), then restart the app. Press `q` to close a preview window.
-
-Every command below assumes you are in `project_extension/code`.
 
 ## Commands
 
@@ -49,6 +45,7 @@ Every command below assumes you are in `project_extension/code`.
 |---|---|
 | `baseline.py` | Runs the TSM model on one webcam or one video, every `--stride` frames. Stride 2 is the original demo. |
 | `adaptive.py` | Same model. A motion check decides a short stride while the scene is moving and a long stride while it is still. |
+| `demo_split.py` | Live side-by-side demo: the original stride-2 demo on the left, adaptive sampling on the right. For showing, not for measuring. |
 | `record_clip.py` | Records a labelled webcam clip: one `.mp4` and one `.json`. |
 | `run_baselines.sh` | Runs `baseline.py` on every `.mp4` sitting directly in `clips/`, then scores them. |
 | `sweep.py` | Runs a grid of strides and adaptive settings on a chosen set of clips, then ranks the settings. |
@@ -219,6 +216,24 @@ python adaptive.py --source 0 --threshold 3 --active-stride 2 --idle-stride 8 --
 python adaptive.py --source 0 --threshold 3 --active-stride 2 --idle-stride 8 --hold 1 --reset-after 3
 ```
 
+### Split-screen demo
+
+`demo_split.py` feeds every frame to two lanes that share one network but keep separate shift buffers and smoothing. The left lane is the original demo (fixed stride 2). The right lane is adaptive sampling. The bottom panel shows the running compute saving, how often the two lanes agree, the motion score against the threshold, and which frames each lane ran the model on.
+
+```bash
+python demo_split.py                                                   # webcam 0
+python demo_split.py --source ../clips/ivy_busy_20261129-115458.mp4 --loop
+python demo_split.py --source ../clips/a.mp4 ../clips/b.mp4 --loop      # play in order, repeat
+python demo_split.py --source ../clips/ivy_mixed_steady_20261129-114613.mp4 \
+  --no-display --save ../demo.mp4                                      # render a video instead
+```
+
+Keys: `q` or `Esc` quits, `r` resets the counters, `space` pauses, `t` shows or hides a threshold slider.
+
+The demo defaults to threshold 1.5 (`adaptive_t1.5_a2_i8_h1`), not the selected threshold 3. On the report set, threshold 1.5 had no false gestures (threshold 3 had 0.81 per minute) and cost 0.60× compute instead of 0.53×. Pass `--threshold 3` to show the selected setting. `--stride`, `--active-stride`, `--idle-stride`, `--hold`, `--device`, and `--threads` mean the same as in `baseline.py` and `adaptive.py`.
+
+The demo writes nothing to `runs/`. Both lanes share one CPU, so the compute numbers on screen are not comparable to `timing.py`; quote the Results section below instead.
+
 ### Record into one person's folder
 
 Camera position, the gestures, and the SPACE-bar timing are in **[RECORDING.md](RECORDING.md)**. `SPACE` marks the start and end of a gesture, `x` discards the take, `q` stops early and saves.
@@ -335,11 +350,14 @@ The last command scores every run in `project_extension/runs`.
 
 Tuning set: Jenna's and Jing's clips (72 gestures). Report set, used only after the settings were frozen: Ivy's clips, including `busy` (36 gestures). The pick rule and the three frozen settings are written up in [FINAL_SETTINGS.md](FINAL_SETTINGS.md).
 
-The 24-setting grid that was actually run (threshold × active stride × idle stride, hold fixed at 1 s):
+**The run logs and score tables are not in this repo.** `runs/`, `runs_sweep/`, `runs_timing/`, `results/`, `results_sweep/`, and `results_timing/` are gitignored. The clips and the figures are included. To reproduce the numbers, run the sweep and the timing below yourself; they create those folders. Run them in this order, because the plot commands at the end read their output. Your numbers will differ somewhat from the ones in Results, especially compute time, which depends on the laptop.
+
+The 24-setting grid that was actually run (threshold × active stride × idle stride, hold fixed at 1 s), with the fixed strides 1, 2, and 4 that the pick rule compares against:
 
 ```bash
 python sweep.py --jobs 2 \
   --recorder jenna jing \
+  --baseline-strides 1 2 4 \
   --thresholds 1 1.5 2 3 \
   --active-strides 1 2 \
   --idle-strides 4 6 8 \
@@ -348,7 +366,7 @@ python sweep.py --jobs 2 \
   --out-dir ../runs_sweep --results ../results_sweep
 ```
 
-That grid is 24 settings. The printed pick uses stride 2 as the reference (at most one extra miss, at most 0.2 s of extra median latency, then the fewest model runs). Fixed-stride runs already in `project_extension/runs/` for the same clips are included in the score. If those are missing, add `--baseline-strides 1 2 4` to the same command. The ranking is also written to `results_sweep/ranking.txt`.
+That grid is 24 adaptive settings plus the 3 fixed strides. The printed pick uses stride 2 as the reference (at most one extra miss, at most 0.2 s of extra median latency, then the fewest model runs). Fixed-stride runs that already exist in `project_extension/runs/` for the same clips (for example from `run_baselines.sh`) are also included in the score. If you already have those, you can drop `--baseline-strides 1 2 4`. The ranking is also written to `results_sweep/ranking.txt`.
 
 Add one extra cell without rerunning the grid (`--burst`, or another threshold):
 
@@ -374,7 +392,7 @@ python timing.py \
   --recorder ivy --repeats 3 --device cpu --threads 4
 ```
 
-Each laptop writes `results_timing/timing_summary.csv`. Rename that file to `timing_summary_<laptop>.csv`, collect them in one `results_timing/` folder, then:
+Each laptop writes `results_timing/timing_summary.csv`, the report-set accuracy tables in `results_timing/accuracy/`, and the run logs in `runs_timing/`. The reported compute is the mean over three laptops. With one laptop, rename its file to `timing_summary_<laptop>.csv` and the steps below still work. With several, rename each file the same way, collect them in one `results_timing/` folder, then:
 
 ```bash
 python combine_timing.py
@@ -383,7 +401,7 @@ python plot.py timing-combined ../results_timing --out timing_combined.png
 
 `combine_timing.py` never mixes raw seconds across laptops. It divides each machine by its own stride-2 time, then averages those ratios.
 
-Redraw the figures in `figures/`:
+Redraw the figures in `figures/`. These read `results_sweep/`, `results_timing/`, and `runs_timing/`, so run the sweep and the timing first. The timeline plot takes one run folder from `runs_timing/`; the name below is the one used for the figure.
 
 ```bash
 python plot.py pick ../results_sweep --reference fixed_stride2 --out pick_results_sweep.png
@@ -460,6 +478,7 @@ What this dataset does not show: the clips are scripted webcam takes, so a new r
 | `code/runner.py` | Frame loop, logging, timing. |
 | `code/baseline.py` | Fixed stride. |
 | `code/adaptive.py` | Motion-aware sampling. |
+| `code/demo_split.py` | Side-by-side live demo, original vs adaptive. |
 | `code/record_clip.py` | Webcam capture with labels. See [RECORDING.md](RECORDING.md). |
 | `code/motion_stats.py` | Motion scores, for choosing a threshold. |
 | `code/sweep.py` | Grid of settings over a set of clips, then rank them. |
@@ -469,8 +488,8 @@ What this dataset does not show: the clips are scripted webcam takes, so a new r
 | `code/plot.py` | Figures in `figures/`. |
 | `code/run_baselines.sh` | Every clip at several strides, then evaluate. |
 | `clips/` | Shared `.mp4` + `.json` pairs already in the repo. New recordings go in `clips/<name>/`. |
-| `runs/`, `runs/<name>/`, `runs_sweep/`, `runs_timing/` | Per-run `frames.csv` and `summary.json`. |
-| `results/`, `results/<name>/`, `results_sweep/`, `results_timing/` | Score tables. Report-set accuracy is `results_timing/accuracy/`. |
+| `runs/`, `runs/<name>/`, `runs_sweep/`, `runs_timing/` | Per-run `frames.csv` and `summary.json`. Created when you run the scripts; not in the repo. |
+| `results/`, `results/<name>/`, `results_sweep/`, `results_timing/` | Score tables. Report-set accuracy is `results_timing/accuracy/`. Created when you run the scripts; not in the repo. |
 | `figures/` | The plots above. |
-| `weights/` | Downloaded Jester checkpoint. |
+| `weights/` | Jester checkpoint, downloaded on the first run; not in the repo. |
 | [FINAL_SETTINGS.md](FINAL_SETTINGS.md) | Frozen settings and the pick rule. |

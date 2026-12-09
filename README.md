@@ -1,3 +1,13 @@
+> **Adaptive frame sampling extension.** This repository is a fork of MIT's TSM with an added project in [`project_extension/`](project_extension). It compares fixed-stride and motion-adaptive frame sampling for real-time gesture recognition. To run it, set up the environment from the repository root:
+>
+> ```bash
+> conda create -n tsm python=3.11 -y
+> conda activate tsm
+> pip install -r project_extension/requirements.txt
+> ```
+>
+> Then follow [`project_extension/README.md`](project_extension/README.md) for the commands. The rest of this page is the original TSM README. Its training and testing code (`main.py`, `test_models.py`, `online_demo/`) needs extra packages that the extension does not use, such as torchvision, tensorboardX and scikit-learn.
+
 # TSM: Temporal Shift Module for Efficient Video Understanding [[Website]](https://hanlab18.mit.edu/projects/tsm/) [[arXiv]](https://arxiv.org/abs/1811.08383)[[Demo]](https://www.youtube.com/watch?v=0T6u7S_gq-4)
 
 ```
