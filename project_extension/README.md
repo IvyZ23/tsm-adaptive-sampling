@@ -35,6 +35,36 @@ The Jester checkpoint downloads into `project_extension/weights/` on the first r
 
 On a Mac, allow camera access for the terminal or Cursor (System Settings → Privacy & Security → Camera), then restart the app. Press `q` to close a preview window.
 
+## Run everything
+
+To reproduce the whole extension from the clips in this repo, run this from the repository root with the `tsm` environment active:
+
+```bash
+./project_extension/run_all.sh
+```
+
+On a recent MacBook a full run takes about 1.5 to 2.5 hours: about an hour for the sweep, about 30 minutes for the timing, and a few minutes for the figures and the demo video. `SKIP_TIMING=1` skips the timing and saves about 30 minutes, but then the report-set figures are not drawn.
+
+The script runs the steps in [Reproduce the sweep, the timing, and the figures](#reproduce-the-sweep-the-timing-and-the-figures) in order:
+
+1. The 24-setting sweep plus strides 1, 2, and 4 on the tuning set. Writes `runs_sweep/` and `results_sweep/`.
+2. Timing of the three frozen settings plus strides 1, 2, and 4 on the held-out report set. Writes `runs_timing/` and `results_timing/`. This step takes about 30 minutes. Leave the laptop idle and plugged in so the timing numbers are not skewed.
+3. `combine_timing.py`. This laptop's timing file is saved as `results_timing/timing_summary_<hostname>.csv`.
+4. Every figure, redrawn into `figures/`. This overwrites the figures that come with the repo.
+5. The split-screen demo video, `figures/demo_split_fast_gestures.mp4`. It plays the three `fast_gestures_b` clips, one per person, with the original stride-2 demo on the left and adaptive sampling (threshold 1.5) on the right.
+
+Accuracy results should be close to the Results section on any machine. Compute results depend on the laptop. The compute numbers in Results are the mean over three laptops, and one run of this script times only the laptop it runs on. To get the three-laptop mean, run the timing on each laptop with a different `LAPTOP=` name, copy every `timing_summary_<name>.csv` into one `results_timing/` folder, and run `python combine_timing.py` and the `timing-combined` plot again.
+
+Finished runs are skipped. If the script stops partway, run it again and it continues where it stopped. You can change the settings with environment variables:
+
+```bash
+SKIP_TIMING=1 ./project_extension/run_all.sh        # sweep and tuning-set figures only
+JOBS=4 THREADS=4 ./project_extension/run_all.sh     # more clips in parallel during the sweep
+LAPTOP=mymac ./project_extension/run_all.sh         # label for this laptop's timing file
+```
+
+`DEVICE` (`cpu` or `mps`, default `cpu`) and `REPEATS` (timing repeats, default 3) work the same way.
+
 ## Commands
 
 Every command below assumes you are in `project_extension/code`.
@@ -474,6 +504,7 @@ What this dataset does not show: the clips are scripted webcam takes, so a new r
 
 | Path | Role |
 |---|---|
+| `run_all.sh` | Runs the sweep, the timing, the figures, and the demo video in one go. |
 | `code/tsm_common.py` | Model load, preprocessing, smoothing. Shared by every method. |
 | `code/runner.py` | Frame loop, logging, timing. |
 | `code/baseline.py` | Fixed stride. |
