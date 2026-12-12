@@ -94,7 +94,7 @@ Times are from first SPACE to second SPACE, including raising and lowering your 
 
 ## 6. Check and share
 
-Each clip creates an `.mp4` and a `.json` in `project_extension/clips/`. Open a `.json` and check that `"fps"` is around 30 (anything from 20 to 30 is fine; tell Ivy if it's much lower).
+Each clip creates an `.mp4` and a `.json` in `project_extension/clips/`. Open a `.json` and check that `"fps"` is around 30 (anything from 20 to 30 is fine; tell the project maintainer if it's much lower).
 
 Then push the clips. Always keep each `.mp4` together with its `.json`:
 
@@ -106,6 +106,6 @@ git commit -m "Add clips from yourname"
 git push
 ```
 
-You need collaborator access to the repo to push; ask Ivy if `git push` says "Repository not found".
+You need collaborator access to the repo to push; ask the project maintainer if `git push` says "Repository not found".
 
 Don't run the evaluation yourself; all results are run on one computer so the timing numbers are comparable.

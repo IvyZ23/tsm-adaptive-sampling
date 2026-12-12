@@ -6,8 +6,8 @@ say so in the report.
 
 ## How they were chosen
 
-- **Tuning set:** Jenna's and Jing's clips (12 clips, 72 gestures).
-- **Report set (held out):** Ivy's clips, including `busy` (36 gestures plus
+- **Tuning set:** Person B's and Person C's clips (12 clips, 72 gestures).
+- **Report set (held out):** Person A's clips, including `busy` (36 gestures plus
   15 s of non-gesture movement). Not used for any choice below.
 - **Sweep:** 24 settings, every combination of threshold 1 / 1.5 / 2 / 3,
   active stride 1 / 2, idle stride 4 / 6 / 8, and hold 1 s.

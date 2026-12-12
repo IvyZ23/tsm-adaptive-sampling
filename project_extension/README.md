@@ -67,7 +67,7 @@ Every command below assumes you are in `project_extension/code`.
 |---|---|
 | `--source 0` | Open **webcam 0** and run live. The number is the camera index. This does not read `clips/`, and it does not run anyone's recordings. |
 | `--source 1` | The next camera, if the machine has one. |
-| `--source ../clips/jing/jing_mixed_steady_20261207-120000.mp4` | That one file. |
+| `--source ../clips/person_c/person_c_mixed_steady_20261207-120000.mp4` | That one file. |
 
 Press `q` to close the preview.
 
@@ -77,27 +77,27 @@ Recording and batch runs use different flags.
 
 | Flag | Scripts | Meaning |
 |---|---|---|
-| `--recorder jing` | `record_clip.py` | Name stored in the filename and in the `.json`. This alone does not choose a folder. |
-| `--out-dir ../clips/jing` | `record_clip.py` | Folder the `.mp4` and `.json` are written to. Default is `project_extension/clips/`, one shared directory. |
+| `--recorder person_c` | `record_clip.py` | Name stored in the filename and in the `.json`. This alone does not choose a folder. |
+| `--out-dir ../clips/person_c` | `record_clip.py` | Folder the `.mp4` and `.json` are written to. Default is `project_extension/clips/`, one shared directory. |
 | `--preset mixed_steady` | `record_clip.py` | Built-in gesture script. `--list-presets` prints them. |
 | `--gesture "Swiping Left"` | `record_clip.py` | Record one gesture, repeated. `--pattern fast` tags the clip for later grouping. |
 | `--script "..."` | `record_clip.py` | Your own sequence. Steps are separated by `;`. |
 | `--camera 0` | `record_clip.py` | Which webcam to record from. Default is 0. |
-| `--clips ../clips/jing/*.mp4` | `sweep.py`, `motion_stats.py`, `timing.py` | Exactly these files. This is how you run **one person's folder**. |
+| `--clips ../clips/person_c/*.mp4` | `sweep.py`, `motion_stats.py`, `timing.py` | Exactly these files. This is how you run **one person's folder**. |
 | `--clips ../clips/*/*.mp4` | same | Every person's folder under `clips/`. |
-| `--recorder jing` | `sweep.py`, `motion_stats.py`, `timing.py`, `evaluate.py` | Clips whose `.json` says `"recorder": "jing"`, and that live **directly** in `clips/` (no subfolder). |
+| `--recorder person_c` | `sweep.py`, `motion_stats.py`, `timing.py`, `evaluate.py` | Clips whose `.json` says `"recorder": "person_c"`, and that live **directly** in `clips/` (no subfolder). |
 | `--pattern fast_gestures` | `sweep.py` | Only clips with that pattern tag. |
 
 Give each person a folder when you record. Analysis then points at that folder, or at all of them:
 
 ```text
-project_extension/clips/jing/     jing's .mp4 + .json pairs
-project_extension/clips/jenna/
-project_extension/runs/jing/      logs from jing's clips (frames.csv, summary.json)
-project_extension/results/jing/   scores for those runs
+project_extension/clips/person_c/   person_c's .mp4 + .json pairs
+project_extension/clips/person_b/
+project_extension/runs/person_c/    logs from person_c's clips (frames.csv, summary.json)
+project_extension/results/person_c/ scores for those runs
 ```
 
-The clips already in this repo sit in the shared `clips/` directory, with the person in the filename (`ivy_...`, `jenna_...`, `jing_...`). For those, `--recorder ivy` still selects one person. `run_baselines.sh` sees every top-level `clips/*.mp4` and does not look inside `clips/jing/`.
+The clips already in this repo sit in the shared `clips/` directory, with the person in the filename (`person_a_...`, `person_b_...`, `person_c_...`). For those, `--recorder person_a` still selects one person. `run_baselines.sh` sees every top-level `clips/*.mp4` and does not look inside `clips/person_c/`.
 
 #### How often the model runs
 
@@ -134,7 +134,7 @@ Shared by `baseline.py` and `adaptive.py`. `sweep.py` and `timing.py` pass `--de
 | `--display` | Force the preview window. |
 | `--max-frames 300` | Stop after this many frames. |
 | `--run-name NAME` | Folder name under the output directory. Default is built from the clip, the method, and the time. |
-| `--out-dir ../runs/jing` | Where `frames.csv` and `summary.json` go. Default is `project_extension/runs`. |
+| `--out-dir ../runs/person_c` | Where `frames.csv` and `summary.json` go. Default is `project_extension/runs`. |
 | `--fix-bgr` | Feed RGB to the model. The original demo feeds BGR; leave this off to match it. |
 
 Each run writes `frames.csv` (one row per frame) and `summary.json` (settings, inference count, model time, CPU).
@@ -144,13 +144,13 @@ Each run writes `frames.csv` (one row per frame) and `summary.json` (settings, i
 | Flag | Script | Meaning |
 |---|---|---|
 | `--tolerance 1.0` | `evaluate.py` | Seconds after a gesture ends during which the correct class still counts. Smoothing lags. |
-| `--out-dir ../results/jing` | `evaluate.py` | Where the score CSVs are written. |
+| `--out-dir ../results/person_c` | `evaluate.py` | Where the score CSVs are written. |
 | `--baseline-strides 1 2 4` | `sweep.py` | Fixed strides to include in the grid. |
 | `--thresholds`, `--active-strides`, `--idle-strides`, `--holds` | `sweep.py` | Every combination of these is one adaptive setting. |
 | `--no-adaptive` | `sweep.py` | Only the baseline strides. |
 | `--jobs 2` | `sweep.py` | How many clips to run at once. Fine for accuracy. Leave it at 1 for timing. |
 | `--reference fixed_stride2` | `sweep.py`, `timing.py`, `plot.py` | The method savings and the pick rule are compared against. |
-| `--results ../results/jing` | `sweep.py` | Score tables for that grid. |
+| `--results ../results/person_c` | `sweep.py` | Score tables for that grid. |
 | `--adaptive adaptive_t3_a2_i8_h1` | `timing.py` | Frozen adaptive settings to time, written as method names. |
 | `--strides 1 2 4` | `timing.py` | Fixed strides to time alongside them. |
 | `--repeats 3` | `timing.py` | How many times each method is repeated. |
@@ -222,9 +222,9 @@ python adaptive.py --source 0 --threshold 3 --active-stride 2 --idle-stride 8 --
 
 ```bash
 python demo_split.py                                                   # webcam 0
-python demo_split.py --source ../clips/ivy_busy_20261129-115458.mp4 --loop
+python demo_split.py --source ../clips/person_a_busy_20261129-115458.mp4 --loop
 python demo_split.py --source ../clips/a.mp4 ../clips/b.mp4 --loop      # play in order, repeat
-python demo_split.py --source ../clips/ivy_mixed_steady_20261129-114613.mp4 \
+python demo_split.py --source ../clips/person_a_mixed_steady_20261129-114613.mp4 \
   --no-display --save ../demo.mp4                                      # render a video instead
 ```
 
@@ -241,78 +241,78 @@ Camera position, the gestures, and the SPACE-bar timing are in **[RECORDING.md](
 ```bash
 python record_clip.py --list-presets
 
-python record_clip.py --recorder jing --preset mixed_steady --out-dir ../clips/jing
-python record_clip.py --recorder jing --preset short_waits --out-dir ../clips/jing
-python record_clip.py --recorder jing --preset fast_gestures --out-dir ../clips/jing
-python record_clip.py --recorder jing --preset mixed_steady_b --out-dir ../clips/jing
-python record_clip.py --recorder jing --preset short_waits_b --out-dir ../clips/jing
-python record_clip.py --recorder jing --preset fast_gestures_b --out-dir ../clips/jing
+python record_clip.py --recorder person_c --preset mixed_steady --out-dir ../clips/person_c
+python record_clip.py --recorder person_c --preset short_waits --out-dir ../clips/person_c
+python record_clip.py --recorder person_c --preset fast_gestures --out-dir ../clips/person_c
+python record_clip.py --recorder person_c --preset mixed_steady_b --out-dir ../clips/person_c
+python record_clip.py --recorder person_c --preset short_waits_b --out-dir ../clips/person_c
+python record_clip.py --recorder person_c --preset fast_gestures_b --out-dir ../clips/person_c
 
 # one person only: 15 s of movement that is not a gesture
-python record_clip.py --recorder jing --preset busy --out-dir ../clips/jing
+python record_clip.py --recorder person_c --preset busy --out-dir ../clips/person_c
 ```
 
 One repeated gesture, or a script you write:
 
 ```bash
-python record_clip.py --recorder jing --gesture "Swiping Left" --pattern fast --out-dir ../clips/jing
-python record_clip.py --recorder jing --gesture "No gesture" --pattern idle --out-dir ../clips/jing
-python record_clip.py --recorder jing \
+python record_clip.py --recorder person_c --gesture "Swiping Left" --pattern fast --out-dir ../clips/person_c
+python record_clip.py --recorder person_c --gesture "No gesture" --pattern idle --out-dir ../clips/person_c
+python record_clip.py --recorder person_c \
   --script "Thumb Up; wait 4; Swiping Left@fast; wait 1; Swiping Right@fast" \
-  --out-dir ../clips/jing
+  --out-dir ../clips/person_c
 ```
 
-Replace `jing` with the person's name. Each command writes `../clips/jing/<name>.mp4` and the matching `.json`.
+Replace `person_c` with the person's name. Each command writes `../clips/person_c/<name>.mp4` and the matching `.json`.
 
 ### Run one person's folder
 
-One file, original demo and the poster adaptive setting. Logs go to `runs/jing/`, scores to `results/jing/`:
+One file, original demo and the poster adaptive setting. Logs go to `runs/person_c/`, scores to `results/person_c/`:
 
 ```bash
-python baseline.py --source ../clips/jing/jing_mixed_steady_20261207-120000.mp4 \
+python baseline.py --source ../clips/person_c/person_c_mixed_steady_20261207-120000.mp4 \
   --stride 2 --device cpu --threads 4 --no-display \
-  --out-dir ../runs/jing
+  --out-dir ../runs/person_c
 
-python adaptive.py --source ../clips/jing/jing_mixed_steady_20261207-120000.mp4 \
+python adaptive.py --source ../clips/person_c/person_c_mixed_steady_20261207-120000.mp4 \
   --threshold 3 --active-stride 2 --idle-stride 8 --hold 1 \
   --device cpu --threads 4 --no-display \
-  --out-dir ../runs/jing
+  --out-dir ../runs/person_c
 
-python evaluate.py ../runs/jing --out-dir ../results/jing
+python evaluate.py ../runs/person_c --out-dir ../results/person_c
 ```
 
 Every clip in that folder. Stride 2 only:
 
 ```bash
-for f in ../clips/jing/*.mp4; do
+for f in ../clips/person_c/*.mp4; do
   python baseline.py --source "$f" --stride 2 --device cpu --threads 4 --no-display \
-    --out-dir ../runs/jing
+    --out-dir ../runs/person_c
 done
-python evaluate.py ../runs/jing --out-dir ../results/jing
+python evaluate.py ../runs/person_c --out-dir ../results/person_c
 ```
 
 Strides 1, 2, and 4 together with the poster adaptive setting. Finished runs are skipped, so stopping and pasting the same command continues the grid.
 
 ```bash
-python sweep.py --clips ../clips/jing/*.mp4 \
+python sweep.py --clips ../clips/person_c/*.mp4 \
   --baseline-strides 1 2 4 \
   --thresholds 3 --active-strides 2 --idle-strides 8 --holds 1 \
   --reference fixed_stride2 \
   --device cpu --threads 4 --jobs 2 \
-  --out-dir ../runs/jing --results ../results/jing
+  --out-dir ../runs/person_c --results ../results/person_c
 
-python motion_stats.py --clips ../clips/jing/*.mp4
+python motion_stats.py --clips ../clips/person_c/*.mp4
 ```
 
 Clips that are still loose in `clips/` (the set already in the repo) are selected by name instead of by folder:
 
 ```bash
-python sweep.py --recorder jing \
+python sweep.py --recorder person_c \
   --baseline-strides 1 2 4 \
   --thresholds 3 --active-strides 2 --idle-strides 8 --holds 1 \
   --reference fixed_stride2 \
   --device cpu --threads 4 --jobs 2 \
-  --out-dir ../runs/jing --results ../results/jing
+  --out-dir ../runs/person_c --results ../results/person_c
 ```
 
 ### Run every person's folder
@@ -338,8 +338,8 @@ That glob is `clips/<name>/*.mp4`. It does not include files sitting directly in
 ### Score a run folder
 
 ```bash
-python evaluate.py ../runs/jing --out-dir ../results/jing
-python evaluate.py ../runs/jing --recorder jing --out-dir ../results/jing
+python evaluate.py ../runs/person_c --out-dir ../results/person_c
+python evaluate.py ../runs/person_c --recorder person_c --out-dir ../results/person_c
 python evaluate.py ../runs/all --tolerance 1.0 --out-dir ../results/all
 python evaluate.py
 ```
@@ -348,7 +348,7 @@ The last command scores every run in `project_extension/runs`.
 
 ### Reproduce the sweep, the timing, and the figures
 
-Tuning set: Jenna's and Jing's clips (72 gestures). Report set, used only after the settings were frozen: Ivy's clips, including `busy` (36 gestures). The pick rule and the three frozen settings are written up in [FINAL_SETTINGS.md](FINAL_SETTINGS.md).
+Tuning set: Person B's and Person C's clips (72 gestures). Report set, used only after the settings were frozen: Person A's clips, including `busy` (36 gestures). The pick rule and the three frozen settings are written up in [FINAL_SETTINGS.md](FINAL_SETTINGS.md).
 
 **The run logs and score tables are not in this repo.** `runs/`, `runs_sweep/`, `runs_timing/`, `results/`, `results_sweep/`, and `results_timing/` are gitignored. The clips and the figures are included. To reproduce the numbers, run the sweep and the timing below yourself; they create those folders. Run them in this order, because the plot commands at the end read their output. Your numbers will differ somewhat from the ones in Results, especially compute time, which depends on the laptop.
 
@@ -356,7 +356,7 @@ The 24-setting grid that was actually run (threshold × active stride × idle st
 
 ```bash
 python sweep.py --jobs 2 \
-  --recorder jenna jing \
+  --recorder person_b person_c \
   --baseline-strides 1 2 4 \
   --thresholds 1 1.5 2 3 \
   --active-strides 1 2 \
@@ -371,7 +371,7 @@ That grid is 24 adaptive settings plus the 3 fixed strides. The printed pick use
 Add one extra cell without rerunning the grid (`--burst`, or another threshold):
 
 ```bash
-python sweep.py --recorder jenna jing \
+python sweep.py --recorder person_b person_c \
   --thresholds 1.5 --active-strides 2 --idle-strides 6 --holds 1 --burst \
   --reference fixed_stride2 \
   --out-dir ../runs_sweep --results ../results_sweep
@@ -383,13 +383,13 @@ Timing alternates methods and repeats so no setting always runs while the laptop
 python timing.py \
   --adaptive adaptive_t3_a2_i8_h1 adaptive_t1.5_a2_i8_h1 adaptive_t1.5_a2_i6_h1 \
   --strides 1 2 4 \
-  --recorder ivy --repeats 3 --device cpu --threads 4 \
+  --recorder person_a --repeats 3 --device cpu --threads 4 \
   --dry-run
 
 python timing.py \
   --adaptive adaptive_t3_a2_i8_h1 adaptive_t1.5_a2_i8_h1 adaptive_t1.5_a2_i6_h1 \
   --strides 1 2 4 \
-  --recorder ivy --repeats 3 --device cpu --threads 4
+  --recorder person_a --repeats 3 --device cpu --threads 4
 ```
 
 Each laptop writes `results_timing/timing_summary.csv`, the report-set accuracy tables in `results_timing/accuracy/`, and the run logs in `runs_timing/`. The reported compute is the mean over three laptops. With one laptop, rename its file to `timing_summary_<laptop>.csv` and the steps below still work. With several, rename each file the same way, collect them in one `results_timing/` folder, then:
@@ -418,14 +418,14 @@ python plot.py patterns ../results_timing/accuracy \
             adaptive_t3_a2_i8_h1 adaptive_t1.5_a2_i8_h1 adaptive_t1.5_a2_i6_h1 \
   --out patterns_report.png
 python plot.py timeline \
-  ../runs_timing/ivy_mixed_steady_20261129-114613__adaptive_t1.5_a2_i8_h1__rep1 \
+  ../runs_timing/person_a_mixed_steady_20261129-114613__adaptive_t1.5_a2_i8_h1__rep1 \
   --out timeline_report.png
 python plot.py timing ../results_timing --out timing.png
 ```
 
 ## Results
 
-Numbers below are the held-out report set (Ivy, 36 labelled gestures) unless noted. Compute is the mean, over three MacBooks, of (model time + motion-check time) divided by that laptop's stride-2 compute. The selected setting is `adaptive_t3_a2_i8_h1`.
+Numbers below are the held-out report set (Person A, 36 labelled gestures) unless noted. Compute is the mean, over three MacBooks, of (model time + motion-check time) divided by that laptop's stride-2 compute. The selected setting is `adaptive_t3_a2_i8_h1`.
 
 | Method | Frames the model ran on | Gestures detected | Median latency | False gestures / min | Compute vs stride 2 |
 |---|---:|---:|---:|---:|---:|
